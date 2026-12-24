@@ -284,6 +284,12 @@ def _report(entry, run, scores, dates, nav, windows, portfolios, primary) -> str
 def run_evaluation(config: ExperimentConfig, catalog: Catalog, expected: dict | None = None) -> str:
     """运行冻结权重的滚动评测，连续撮合并写入七个结果文件。"""
     run = Run(catalog, "eval", config.model_dump())
+    if config.rebalance_every > config.horizon:
+        print(
+            f"警告：rebalance_every={config.rebalance_every} > horizon={config.horizon}："
+            "持仓会超过预测有效期，IC 与组合收益测的不是同一件事。建议两者相等。",
+            file=sys.stderr,
+        )
     data, adapter, entry, hashes = _load(config, catalog, run, expected)
     calendar = pd.DatetimeIndex(data["timestamp"].unique()).sort_values()
     all_windows = list(walk_forward(calendar, config.windows, config.horizon))

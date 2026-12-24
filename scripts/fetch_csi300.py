@@ -141,10 +141,10 @@ def main() -> int:
         "symbols: [" + ", ".join(symbols) + "]\n"
         f"top_n: {args.top_n}\n"
         "lookback: 128\n"
-        "horizon: 6\n"
+        "horizon: 10\n"
         "sample_count: 1\n"
         "device: auto\n"
-        "rebalance_every: 63\n"
+        "rebalance_every: 10\n"
         f"dataset_path: {args.out}\n"
         "windows: {train: 504, val: 63, test: 63, step: 63}\n",
         encoding="utf-8",
