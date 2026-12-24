@@ -1,0 +1,11 @@
+**
+!Dockerfile
+!pyproject.toml
+!src/
+!src/**
+!configs/
+!configs/*.yaml
+!registry/
+!registry/models.yaml
+**/__pycache__/
+**/*.pyc

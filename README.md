@@ -59,3 +59,58 @@
 ## 免责
 
 仅供研究与评测，不构成投资建议。数据再分发需另审授权。
+
+## 服务级
+
+在项目根目录创建 Python 3.11 环境并安装核心依赖。
+
+```sh
+uv venv
+. .venv/bin/activate
+uv pip install -e .
+radar serve
+```
+
+服务默认监听 `127.0.0.1:8000`。另一个 Agent 可调用以下接口，接口定义见 `/docs`。
+
+```sh
+curl http://127.0.0.1:8000/models
+curl -X POST http://127.0.0.1:8000/predict \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"mock","version":"v1","symbols":["600000.SH","000001.SZ"],"timeframe":"1d","lookback":128,"horizon":6}'
+```
+
+`GET /health` 返回存活状态和登记的模型版本数。`POST /predict` 返回 `run_id`、未来价格路径和输入摘要，并写入结果目录。Mock 默认使用固定种子的合成日线。通过 `RADAR_DATASET_PATH` 指定服务端行情快照，通过 `RADAR_PROJECT_ROOT` 和 `RADAR_RESULTS_DIR` 指定项目和产物目录。
+
+异步微调队列按每个结果目录一个服务进程部署。需要跨主机调用时，可用 `radar serve --host 0.0.0.0` 并通过受控网络提供访问。`radar scan` 检查本地注册表、已发布的微调版本和权重文件。
+
+Kronos small 已登记为 `scaffold`，待在 MacBook 接入上游模型、分词器和冻结的本地权重后启用。仅在 MacBook 模型环境安装 `uv pip install -e '.[model]'`。启用实际评测前，在 `registry/models.yaml` 填写权重公开日 `released_at`。
+
+## 复现
+
+```sh
+radar eval --config configs/mock.yaml
+./results/<run_id>/reproduce.sh
+```
+
+从项目根目录、在已激活环境中执行，并将 `<run_id>` 换成前一条命令返回的 ID。脚本读取同目录的 `run.json`，校验运行源码、数据和输入权重，再写入新的运行目录。复现时使用原来的源码和本地行情、权重文件，并按 `env.txt` 恢复依赖版本。清单记录 Git 提交、实际运行源码摘要、环境文件摘要、设备和耗时。含未提交改动的实验也需要保留对应源码。滚动评测使用冻结权重，训练与验证切窗保留各自可结算的样本边界。预测、订单、日净值均为 Parquet，`report.md` 汇总榜单、基线、压力情景和样本量。
+
+行情快照使用日频 Parquet，每行以 `symbol` 和 `timestamp` 唯一定位，包含未复权的 `open`、`high`、`low`、`close`。评测额外要求当日成交额 `amount` 和布尔字段 `in_universe`、`suspended`、`limit_up`、`limit_down`。成分和交易状态应按当日可知值记录。现金分红 `dividend` 和清偿额 `settlement` 使用每股金额，`delisted` 标明结算日。缺省分红按零处理，缺失退市清偿按零入账并计数。交易日历取请求标的行情日期并集，快照需覆盖目标市场交易日及退市事件。组合仅覆盖配置内的标的，样例 YAML 中列出的十只股票用于演练，Mock 每次选前三名。
+
+## 微调
+
+准备本地日线 Parquet 和以下 YAML，再执行 `radar finetune --config finetune.yaml`。Mock 从按标的计算的历史对数收益拟合漂移和波动率。
+
+```yaml
+model: mock
+version: v1
+dataset_path: data/raw/training.parquet
+config:
+  device: cpu
+  seed: 42
+  min_volatility: 0.0001
+```
+
+HTTP 调用可向 `POST /finetune` 发送相同字段的 JSON。数据路径由服务端解析，须位于 `RADAR_DATA_ROOT` 内，默认为项目的 `data/`。服务返回 `job_id`，可轮询 `GET /jobs/{job_id}` 获取 `queued`、`running`、`succeeded` 或 `failed`，以及进度、运行 ID 和错误信息。服务重启后，未完成任务标记为失败，可重新提交。
+
+完成后，`results/<run_id>/` 保存七个标准文件和 `weights/mock.json`。微调结果记录训练样本数、参数和权重校验值。训练操作的预测、成交和净值表为空。新权重以 `mock@<run_id>` 出现在 `/models` 中，可将该运行 ID 作为预测请求的 `version`。评测该版本时，测试起日须晚于训练数据末日。

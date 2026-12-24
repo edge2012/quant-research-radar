@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "radar"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "pandas", "numpy", "pyarrow", "pydantic>=2", "fastapi", "uvicorn",
+    "pyyaml", "scipy", "typer",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx"]
+# 仅在 MacBook 模型环境安装。
+model = ["torch", "huggingface-hub", "transformers"]
+
+[project.scripts]
+radar = "radar.serving.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/radar"]

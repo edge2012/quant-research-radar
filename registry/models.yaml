@@ -1,0 +1,11 @@
+- name: mock
+  version: v1
+  params_m: 0
+  status: ready
+  weights_path: null
+- name: kronos
+  version: small
+  params_m: 24.7
+  status: scaffold
+  weights_path: weights/kronos-small
+  paper: https://arxiv.org/abs/2508.02739

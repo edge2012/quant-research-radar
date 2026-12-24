@@ -4,11 +4,16 @@ __pycache__/
 .venv/
 *.egg-info/
 .pytest_cache/
-# Data & weights (do not commit)
+# 数据与权重不入库
 data/raw/
 data/cache/
 weights/
-# Results raw blobs
-results/**/*.parquet
+# 单次运行默认不提交；要发布用 git add -f results/<run_id>/
+results/*/
+!results/.gitkeep
+!results/README.md
+# 内部任务书/日志
+TASK-*.md
+codex-*.log
 # OS
 .DS_Store
