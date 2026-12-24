@@ -78,6 +78,12 @@ class Catalog:
                     weights_path=self.recorded_path(manifest.parent / "weights"),
                     trained_through=run.get("trained_through"),
                 ))
+        # 「ready」必须同时意味着权重在本地，否则下游 Agent 会先看到可再用、一调就失败
+        for entry in models:
+            if entry.status == "ready" and entry.weights_path:
+                weights = self.path(entry.weights_path)
+                if not weights.is_dir() or not any(weights.iterdir()):
+                    entry.status = "awaiting_weights"
         return models
 
     def find(self, name: str, version: str) -> ModelEntry:

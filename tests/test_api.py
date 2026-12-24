@@ -54,3 +54,17 @@ def test_finetune_job_persists_and_publishes_a_callable_version(tmp_path):
         assert (catalog.results / run_id / "weights/mock.json").is_file()
         assert any(model["version"] == run_id for model in client.get("/v1/models").json())
         assert client.post("/v1/predict", json=PREDICT | {"version": run_id}).status_code == 200
+
+def test_ready_requires_weights(tmp_path):
+    """registry 写 ready 但权重不在本地时，不能对外报 ready。"""
+    from radar.catalog import Catalog
+
+    (tmp_path / "registry").mkdir()
+    (tmp_path / "registry/models.yaml").write_text(
+        "- name: kronos\n  version: small\n  params_m: 24.7\n  status: ready\n  weights_path: weights\n",
+        encoding="utf-8",
+    )
+    assert Catalog(tmp_path).models()[0].status == "awaiting_weights"
+    (tmp_path / "weights").mkdir()
+    (tmp_path / "weights/model.safetensors").write_text("x", encoding="utf-8")
+    assert Catalog(tmp_path).models()[0].status == "ready"
