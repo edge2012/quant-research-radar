@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+# Data & weights (do not commit)
+data/raw/
+data/cache/
+weights/
+# Results raw blobs
+results/**/*.parquet
+# OS
+.DS_Store
