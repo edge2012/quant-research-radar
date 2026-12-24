@@ -286,15 +286,32 @@ def run_evaluation(config: ExperimentConfig, catalog: Catalog, expected: dict | 
     run = Run(catalog, "eval", config.model_dump())
     data, adapter, entry, hashes = _load(config, catalog, run, expected)
     calendar = pd.DatetimeIndex(data["timestamp"].unique()).sort_values()
-    windows = list(walk_forward(calendar, config.windows, config.horizon))
-    if not windows:
+    all_windows = list(walk_forward(calendar, config.windows, config.horizon))
+    if not all_windows:
         raise ValueError("行情长度不足以形成可结算的测试窗")
-    first_test = windows[0].test[0]
     if config.model != "mock" and not entry.released_at:
         raise ValueError("评测前须在注册表登记模型权重公开日 released_at")
-    for cutoff in (entry.released_at, entry.trained_through):
-        if cutoff and first_test <= pd.Timestamp(cutoff).tz_localize(None).normalize():
-            raise ValueError("测试起日必须晚于权重公开日和微调数据末日")
+    cutoffs = [
+        pd.Timestamp(value).tz_localize(None).normalize()
+        for value in (entry.released_at, entry.trained_through)
+        if value
+    ]
+    windows = all_windows
+    if cutoffs:
+        bound = max(cutoffs)
+        windows = [window for window in all_windows if window.test[0] > bound]
+        if not windows:
+            raise ValueError(
+                f"没有测试窗晚于权重公开日/微调末日 {bound.date()}；"
+                "请缩短 train/val 或补充更晚的行情"
+            )
+        if len(windows) < len(all_windows):
+            print(
+                f"提示：跳过 {len(all_windows) - len(windows)} 个测试期不晚于 {bound.date()} 的窗口"
+                "（防止用到模型训练期的数据）",
+                file=sys.stderr,
+            )
+    first_test = windows[0].test[0]
     start_index = calendar.get_loc(first_test)
     dates = {
         day: index for index, window in enumerate(windows) for day in window.test_signals
