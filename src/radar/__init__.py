@@ -1,1 +1,1 @@
-"""量化评测与预测服务。"""
+"""Quantitative evaluation and prediction service."""

@@ -1,4 +1,4 @@
-"""评测与服务输入的公共配置。"""
+"""Shared configuration for evaluation and serving."""
 
 from pathlib import Path
 from typing import Literal, Self
@@ -8,13 +8,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 
 class Settings(BaseModel):
-    """拒绝未知配置字段，避免拼写错误静默改变实验。"""
+    """Reject unknown configuration fields so typos cannot silently alter an experiment."""
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
 class PredictionRequest(Settings):
-    """Agent 发起预测时指定的模型、标的和预测范围。"""
+    """Model, symbols, and forecast range for an agent prediction request."""
 
     model: str = Field(pattern=r"^[a-zA-Z0-9_-]+$")
     version: str = Field(pattern=r"^[a-zA-Z0-9_.-]+$")
@@ -26,15 +26,15 @@ class PredictionRequest(Settings):
     @field_validator("symbols")
     @classmethod
     def validate_symbols(cls, symbols: list[str]) -> list[str]:
-        """去除标的首尾空白并拒绝空值与重复值。"""
+        """Strip surrounding whitespace from symbols and reject empty or duplicate values."""
         symbols = [symbol.strip() for symbol in symbols]
         if not all(symbols) or len(symbols) != len(set(symbols)):
-            raise ValueError("symbols 必须非空且唯一")
+            raise ValueError("symbols must be nonempty and unique")
         return symbols
 
 
 class WindowSettings(Settings):
-    """滚动训练、验证和测试段长度，单位为交易日。"""
+    """Walk-forward training, validation, and test lengths in trading days."""
 
     train: int = Field(default=504, ge=1)
     val: int = Field(default=63, ge=1)
@@ -43,14 +43,14 @@ class WindowSettings(Settings):
 
     @model_validator(mode="after")
     def validate_step(self) -> Self:
-        """拒绝重叠测试窗，保证每个信号至多归入一个窗。"""
+        """Reject overlapping test windows so each signal belongs to at most one window."""
         if self.step < self.test:
-            raise ValueError("windows.step 必须大于等于 windows.test")
+            raise ValueError("windows.step must be greater than or equal to windows.test")
         return self
 
 
 class CostSettings(Settings):
-    """单边费用基点及成本压力开关。"""
+    """One-way costs in basis points and a cost stress-test flag."""
 
     commission_bp: float = Field(default=3, ge=0)
     slippage_bp: float = Field(default=5, ge=0)
@@ -59,7 +59,7 @@ class CostSettings(Settings):
 
 
 class ExperimentConfig(PredictionRequest):
-    """预测和评测共用的可复现配置。"""
+    """Reproducible configuration shared by prediction and evaluation."""
 
     dataset_path: str | None = None
     weights_path: str | None = None
@@ -74,7 +74,7 @@ class ExperimentConfig(PredictionRequest):
 
 
 class FineTuneSettings(Settings):
-    """训练设备、随机种子和波动率下限。"""
+    """Training device, random seed, and volatility floor."""
 
     device: str = "cpu"
     seed: int = Field(default=42, ge=0)
@@ -82,7 +82,7 @@ class FineTuneSettings(Settings):
 
 
 class FineTuneRequest(Settings):
-    """微调任务输入，数据文件位于服务端。"""
+    """Fine-tuning job inputs with a server-side data file."""
 
     model: str = Field(pattern=r"^[a-zA-Z0-9_-]+$")
     version: str = Field(pattern=r"^[a-zA-Z0-9_.-]+$")
@@ -91,9 +91,9 @@ class FineTuneRequest(Settings):
 
 
 def read_config(path: Path) -> dict:
-    """读取 YAML 配置并确认根节点是映射。"""
+    """Read YAML configuration and verify that the root is a mapping."""
     with path.open(encoding="utf-8") as stream:
         value = yaml.safe_load(stream)
     if not isinstance(value, dict):
-        raise ValueError(f"配置根节点必须为映射：{path}")
+        raise ValueError(f"Configuration root must be a mapping: {path}")
     return value

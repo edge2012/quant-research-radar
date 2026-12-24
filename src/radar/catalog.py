@@ -1,4 +1,4 @@
-"""读取本地模型版本目录并发现已完成的微调权重。"""
+"""Read the local model version catalog and discover published fine-tuned weights."""
 
 import json
 import os
@@ -12,7 +12,7 @@ from radar.adapters import get
 
 
 class ModelEntry(BaseModel):
-    """模型版本的目录元数据。"""
+    """Catalog metadata for a model version."""
 
     name: str
     version: str
@@ -26,38 +26,38 @@ class ModelEntry(BaseModel):
     @field_validator("released_at", "trained_through", mode="before")
     @classmethod
     def normalize_date(cls, value):
-        """统一 YAML 日期标量和 ISO 日期字符串。"""
+        """Normalize YAML date scalars and ISO date strings."""
         if isinstance(value, date):
             return value.isoformat()
         return date.fromisoformat(value).isoformat() if isinstance(value, str) else value
 
 
 class ModelNotFound(LookupError):
-    """模型名或版本未登记。"""
+    """The model name or version is unregistered."""
 
 
 class ModelUnavailable(RuntimeError):
-    """登记的模型当前无法执行请求。"""
+    """The registered model cannot currently handle the request."""
 
 
 class Catalog:
-    """从项目目录解析行情、权重及产物位置。"""
+    """Resolve market data, weights, and artifact paths from the project directory."""
 
     def __init__(self, root: Path | None = None, results: Path | None = None):
         self.root = (root or Path(os.environ.get("RADAR_PROJECT_ROOT", "."))).resolve()
         self.results = self.path(results or os.environ.get("RADAR_RESULTS_DIR", "results"))
 
     def path(self, value: str | Path) -> Path:
-        """以项目根目录为基准解析本地路径。"""
+        """Resolve local paths relative to the project root."""
         return self.root / value
 
     def recorded_path(self, path: Path) -> str:
-        """将项目内路径保存为相对路径，便于移动工作目录。"""
+        """Store paths inside the project as relative paths so the working directory can be moved."""
         absolute = path.resolve()
         return str(absolute.relative_to(self.root) if absolute.is_relative_to(self.root) else absolute)
 
     def models(self) -> list[ModelEntry]:
-        """返回静态注册表和产物库中已完成的微调版本。"""
+        """List versions from the static registry and completed fine-tuned versions from the artifact store."""
         index = self.root / "registry/models.yaml"
         if index.is_file():
             entries = yaml.safe_load(index.read_text(encoding="utf-8"))
@@ -78,7 +78,7 @@ class Catalog:
                     weights_path=self.recorded_path(manifest.parent / "weights"),
                     trained_through=run.get("trained_through"),
                 ))
-        # 「ready」必须同时意味着权重在本地，否则下游 Agent 会先看到可再用、一调就失败
+        # Require local weights before marking a model ready so agent requests can load it.
         for entry in models:
             if entry.status == "ready" and entry.weights_path:
                 weights = self.path(entry.weights_path)
@@ -87,19 +87,19 @@ class Catalog:
         return models
 
     def find(self, name: str, version: str) -> ModelEntry:
-        """查找精确匹配的名称和版本。"""
+        """Find an exact match for the model name and version."""
         for entry in self.models():
             if entry.name == name and entry.version == version:
                 return entry
-        raise ModelNotFound(f"模型未登记：{name}@{version}")
+        raise ModelNotFound(f"Model not registered: {name}@{version}")
 
     def adapter(
         self, entry: ModelEntry, weights: Path | None, device: str, seed: int, horizon: int = 6,
         *, lookback: int = 128, sample_count: int = 1,
     ):
-        """按需创建和加载一个请求专用 adapter。"""
+        """Create and load a request-specific adapter on demand."""
         if entry.status != "ready":
-            raise ModelUnavailable(f"模型当前不可执行：{entry.name}@{entry.version} ({entry.status})")
+            raise ModelUnavailable(f"Model is currently unavailable: {entry.name}@{entry.version} ({entry.status})")
         options = {"lookback": lookback, "sample_count": sample_count} if entry.name == "kronos" else {}
         adapter = get(entry.name)(horizon=horizon, seed=seed, **options)
         adapter.load(str(weights) if weights is not None else "", device)

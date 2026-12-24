@@ -1,4 +1,4 @@
-"""验证 MockAdapter 遵循历史 OHLC 到未来价格路径的契约。"""
+"""Verify that MockAdapter follows the contract from historical OHLC to future price paths."""
 
 import pandas as pd
 

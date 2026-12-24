@@ -1,4 +1,4 @@
-"""按交易日切分滚动训练、验证和测试段。"""
+"""Split walk-forward training, validation, and test periods by trading day."""
 
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -10,7 +10,7 @@ from radar.config import WindowSettings
 
 @dataclass(frozen=True)
 class Window:
-    """同一滚动窗的训练、验证、测试和可结算信号日期。"""
+    """Training, validation, test, and settleable signal dates for a walk-forward window."""
 
     train: pd.DatetimeIndex
     val: pd.DatetimeIndex
@@ -25,7 +25,7 @@ def walk_forward(
     settings: WindowSettings | None = None,
     horizon: int = 6,
 ) -> Iterator[Window]:
-    """训练及验证保留段内标签，测试可跨窗结算，末窗随交易日截短。"""
+    """Keep training and validation labels within their periods, allow test settlement across windows, and trim the final window to the trading calendar."""
     settings = settings or WindowSettings()
     for start in range(0, len(calendar) - settings.train - settings.val - horizon, settings.step):
         val_start = start + settings.train

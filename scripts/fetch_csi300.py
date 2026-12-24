@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""从 baostock 拉取沪深300当前成分的日线快照（前复权）。
+"""Fetch a daily snapshot of the current CSI 300 constituents from baostock (forward-adjusted).
 
-相对东财的优势：不限流（东财按 IP 限流），且直接给真实 `tradestatus`（停牌）
-与 `isST`（5% 限价）。
+baostock has no rate limit (East Money limits requests by IP) and supplies
+actual `tradestatus` (suspensions) and `isST` (5% price limit) fields.
 
-⚠️ 数据局限（必须随任何结论一起说明）
-- 成分是「当前」成分（拉取日），不含历史调仓与被剔除/退市标的 → **幸存者偏差**。
-  任何多头回测收益会被系统性高估；截面排序（IC）受影响相对小，但不为零。
-- 价格为**前复权**，按拉取日冻结，便于复现。
-- 结论：这份数据只够「链路验证 + 方向参考」；可发布结论需要带历史成分的数据源。
+Disclose these data limitations with any findings.
+- The snapshot uses constituents as of the fetch date and omits past changes and removed or delisted stocks, creating **survivorship bias**.
+  This systematically overstates long-only backtest returns and has a smaller but nonzero effect on cross-sectional ranking (IC).
+- Prices are **forward-adjusted** and frozen as of the fetch date for reproducibility.
+- Use this data to verify the pipeline and get a directional indication. Publishable findings require historical constituents.
 
-用法：
+Usage
     uv run --with baostock scripts/fetch_csi300.py [--start 2023-01-01] [--end 2026-12-31]
 """
 from __future__ import annotations
@@ -24,13 +24,13 @@ import pandas as pd
 
 
 def to_symbol(code: str) -> str:
-    """baostock 'sh.600000' → 仓库口径 '600000.SH'。"""
+    """Convert baostock 'sh.600000' to the project format '600000.SH'."""
     market, num = code.split(".")
     return f"{num}.{'SH' if market == 'sh' else 'SZ' if market == 'sz' else 'BJ'}"
 
 
 def limit_pct(num: str, is_st: bool) -> float:
-    """按板块 / ST 给涨跌停幅度（百分比）。"""
+    """Return the daily price limit as a percentage by board and ST status."""
     if is_st:
         return 5.0
     if num.startswith(("300", "301", "688")):
@@ -48,7 +48,7 @@ def _f(value) -> float:
 
 
 def fetch_one(bs, code: str, start: str, end: str) -> pd.DataFrame | None:
-    """拉单只前复权日线，error_code 非 0 时重试；仍失败返回 None。"""
+    """Fetch forward-adjusted daily bars for one stock. Retry if error_code differs from 0 and return None if retries fail."""
     fields = "date,open,high,low,close,volume,amount,tradestatus,pctChg,isST"
     for attempt in range(3):
         rs = bs.query_history_k_data_plus(
@@ -56,7 +56,7 @@ def fetch_one(bs, code: str, start: str, end: str) -> pd.DataFrame | None:
         )
         if rs.error_code != "0":
             if attempt == 2:
-                print(f"  {code} 失败：{rs.error_code} {rs.error_msg}", file=sys.stderr)
+                print(f"  {code} failed: {rs.error_code} {rs.error_msg}", file=sys.stderr)
                 return None
             time.sleep(0.5 + attempt)
             continue
@@ -103,14 +103,14 @@ def main() -> int:
 
     login = bs.login()
     if login.error_code != "0":
-        print(f"baostock 登录失败：{login.error_msg}", file=sys.stderr)
+        print(f"baostock login failed: {login.error_msg}", file=sys.stderr)
         return 1
 
     rs = bs.query_hs300_stocks()
     codes = []
     while rs.next():
         codes.append(rs.get_row_data()[1])  # updateDate, code, code_name
-    print(f"沪深300当前成分 {len(codes)} 只（当前成分，存在幸存者偏差）", flush=True)
+    print(f"Current CSI 300 constituents: {len(codes)} (current membership introduces survivorship bias)", flush=True)
 
     frames, failed = [], []
     for n, code in enumerate(codes, 1):
@@ -120,11 +120,11 @@ def main() -> int:
         else:
             frames.append(frame)
         if n % 50 == 0:
-            print(f"  进度 {n}/{len(codes)}  成功 {len(frames)}  失败 {len(failed)}", flush=True)
+            print(f"  Progress {n}/{len(codes)}  Succeeded {len(frames)}  Failed {len(failed)}", flush=True)
     bs.logout()
 
     if not frames:
-        print("没有任何数据，退出。", file=sys.stderr)
+        print("No data fetched. Exiting.", file=sys.stderr)
         return 1
 
     data = pd.concat(frames, ignore_index=True).sort_values(["symbol", "timestamp"]).reset_index(drop=True)
@@ -151,10 +151,10 @@ def main() -> int:
     )
 
     span = (data["timestamp"].min().date(), data["timestamp"].max().date())
-    print(f"写入 {out}  {len(data):,} 行 / {len(symbols)} 只 / {span[0]} → {span[1]}", flush=True)
-    print(f"生成配置 {cfg}（top_n={args.top_n}, rebalance_every=63）", flush=True)
+    print(f"Wrote {out}  {len(data):,} rows / {len(symbols)} stocks / {span[0]} → {span[1]}", flush=True)
+    print(f"Wrote config {cfg} (top_n={args.top_n}, rebalance_every=63)", flush=True)
     if failed:
-        print(f"失败 {len(failed)} 只（已跳过）：{', '.join(failed[:20])}", flush=True)
+        print(f"Skipped {len(failed)} stocks after fetch failures: {', '.join(failed[:20])}", flush=True)
     return 0
 
 

@@ -1,51 +1,53 @@
-# 在 MacBook Pro 上运行 Kronos small
+# Running Kronos small on a MacBook Pro
 
-## 1. 前置条件
+[English](MACBOOK.md) | [简体中文](MACBOOK.zh-CN.md)
 
-使用搭载 M5 Pro、48 GB 统一内存的 MacBook Pro，运行支持 PyTorch MPS 的 macOS。在本机终端确认 `uname -m` 输出 `arm64`。建议预留至少 10 GB 磁盘空间给 Python 环境、下载缓存、权重和产物，真实行情另计。首次安装需要能访问 GitHub、Python 包仓库和 Hugging Face。
+## 1. Prerequisites
 
-需要 Git、uv 和 Python 3.11 或更新版本。可通过 Xcode 命令行工具安装 Git。有 Homebrew 时可执行 `brew install uv python@3.11`。确认 `git --version`、`uv --version` 和 `python3.11 --version` 能正常输出。
+Use a MacBook Pro with an M5 Pro and 48 GB of unified memory, running a version of macOS that supports PyTorch MPS. In the local terminal, check that `uname -m` returns `arm64`. Allow at least 10 GB of disk space for the Python environment, download caches, weights, and artifacts, plus space for real market data. The initial setup requires access to GitHub, Python package repositories, and Hugging Face.
 
-## 2. 拉取代码
+You need Git, uv, and Python 3.11 or later. Install Git with the Xcode Command Line Tools. With Homebrew, run `brew install uv python@3.11`. Confirm that `git --version`, `uv --version`, and `python3.11 --version` return version information.
 
-仓库公开，克隆时无需 GitHub 密钥。
+## 2. Clone the repository
+
+The repository is public and requires no GitHub key to clone.
 
 ```bash
 git clone https://github.com/edge2012/quant-research-radar
 cd quant-research-radar
 ```
 
-后续命令均在项目根目录运行。
+Run the remaining commands from the project root.
 
-## 3. 安装源码、依赖和权重
+## 3. Install the source, dependencies, and weights
 
 ```bash
 bash scripts/macbook_setup.sh
 ```
 
-> **隔离性**：安装只写项目内 `.venv/`、`vendor/kronos/`、`weights/`、`.hf_home/`（HF 缓存已限制在项目内），**不动系统 Python 和全局 site-packages**。不想留痕迹就删掉这几个目录；uv 的共享包缓存可用 `uv cache clean` 清。
+> **Installation paths.** The setup writes environment files, upstream source, weights, and the Hugging Face cache under the project in `.venv/`, `vendor/kronos/`, `weights/`, and `.hf_home/`, respectively. The system Python and global site-packages stay untouched. Remove these directories to remove the project-local installation. Use `uv cache clean` to clear uv's shared package cache.
 
-脚本在 `vendor/kronos/` 准备上游源码，运行 `uv sync --extra model` 安装依赖，并把公开模型与分词器的固定快照分别下载到 `weights/Kronos-small/` 和 `weights/Kronos-Tokenizer-base/`。每个快照含 `config.json` 和 `model.safetensors`。之后的评测从本地加载。脚本会检查默认行情文件并提示如何准备数据。
+The script prepares the upstream source in `vendor/kronos/`, installs dependencies with `uv sync --extra model`, and downloads pinned snapshots of the public model and tokenizer into `weights/Kronos-small/` and `weights/Kronos-Tokenizer-base/`, respectively. Each snapshot contains `config.json` and `model.safetensors`. Evaluation loads these files locally. The script checks for the default market data file and prints data preparation instructions.
 
-## 4. 准备数据
+## 4. Prepare data
 
-### 使用系统导出的真实行情
+### Use real market data from your system
 
-把日频 Parquet 放在 `data/raw/csi300.parquet`，保证覆盖 `configs/kronos-small.yaml` 的标的和滚动窗口。只评测部分标的时，按导出内容调整 YAML 的 `symbols`，如 `600000.SH` 或 `000001.SZ`。
+Place the daily Parquet file at `data/raw/csi300.parquet`. Cover the symbols and walk-forward windows in `configs/kronos-small.yaml`. To evaluate a subset of symbols, edit `symbols` in the YAML to match the export, for example `600000.SH` or `000001.SZ`.
 
-| 字段 | 要求 |
+| Field | Requirement |
 | --- | --- |
-| `timestamp`, `symbol` | 日期或可解析为日期的时间戳、证券代码字符串。每天每标的一行，保留代码的前导零和交易所后缀。 |
-| `open`, `high`, `low`, `close` | 未复权日线价格。有效值为有限正数，缺失行情可留空。 |
-| `amount` | 日成交额，评测要求此列，有效值为有限非负数。 |
-| `in_universe`, `suspended`, `limit_up`, `limit_down` | 非空布尔值，记录当日可知的成分归属、停牌及涨跌停状态。 |
-| `volume`, `delisted`, `dividend`, `settlement` | 可选。依次为成交量、退市结算标记、每股现金分红和每股清偿额。 |
+| `timestamp`, `symbol` | A date or a timestamp that can be parsed as a date, and a security code string. Use one row per symbol per day and keep leading zeroes and exchange suffixes. |
+| `open`, `high`, `low`, `close` | Unadjusted daily prices. Use finite positive values and leave missing bars blank. |
+| `amount` | Daily traded value. Evaluation requires this column and valid values are finite and nonnegative. |
+| `in_universe`, `suspended`, `limit_up`, `limit_down` | Non-null booleans for membership, suspensions, and upper and lower price limits as known on that date. |
+| `volume`, `delisted`, `dividend`, `settlement` | Optional. Trade volume, delisting settlement flag, cash dividend per share, and settlement amount per share, respectively. |
 
-默认滚动窗口先取 504 个交易日作训练段和 63 个交易日作验证段，再进入测试。冻结快照的日期界线登记为 2025-09-09，测试首日须晚于该日。默认窗口和 6 期预测至少需要 574 个交易日才能形成一个可结算的测试信号。导出时保留足够的历史、实际交易日和退市事件。
+The default walk-forward window uses 504 trading days for training and 63 for validation before testing. The registered cutoff for the frozen snapshot is 2025-09-09, and testing must start after that date. The default windows and 6-period forecast require at least 574 trading days to produce a test signal that can settle. Keep enough history and include actual trading days and delisting events in the export.
 
-### 先使用样例数据跑通链路
+### Run a smoke test with sample data
 
-样例包含配置中的 10 个标的，每个 850 个模拟交易日，共 8,500 行。样例只用于 smoke test，不能据此得出模型或投资结论。下面创建单独的样例配置，并每隔 63 个交易日生成一次信号以缩短运行时间。
+The sample contains the 10 configured symbols, each with 850 simulated trading days, for a total of 8,500 rows. Use this sample only for smoke tests. It cannot support model or investment conclusions. The commands below create a separate sample configuration and issue a signal every 63 trading days to shorten the run.
 
 ```bash
 uv run python scripts/make_sample_data.py
@@ -55,33 +57,33 @@ printf '\nrebalance_every: 63\n' >> data/raw/kronos-smoke.yaml
 uv run radar eval --config data/raw/kronos-smoke.yaml
 ```
 
-## 5. 跑真实行情评测
+## 5. Evaluate with real market data
 
 ```bash
 uv run radar eval --config configs/kronos-small.yaml
 ```
 
-命令成功后会打印 `run_id`。`device: auto` 优先使用 MPS，MPS 不可用时使用 CPU。Kronos 以最近 `lookback` 根有效日线预测未来 `horizon` 期收盘价。适配器以工作日生成预测时间戳，评测按预测步长映射到行情交易日。模型分数使用预测收盘价路径，实际收益标签和撮合沿用开盘价口径。
+The command prints a `run_id` on success. With `device: auto`, the adapter uses MPS when available and CPU otherwise. Kronos uses the latest `lookback` valid daily bars to predict close prices for the next `horizon` periods. The adapter generates forecast timestamps on weekdays, and evaluation maps forecast steps to trading days in the market data. Model scores use the predicted close-price path. Realized return labels and order execution use open prices.
 
-## 6. 查看七个产物
+## 6. Inspect the seven artifacts
 
-打开 `results/<run_id>/report.md`，先看窗口覆盖、信号和样本量，再看模型、基线及成本压力情景。
+Open `results/<run_id>/report.md` and check window coverage, signals, and sample sizes before comparing the model, baselines, and cost stress scenarios.
 
-| 文件 | 内容 |
+| File | Contents |
 | --- | --- |
-| `report.md` | 评测报告与指标 |
-| `run.json` | 参数、源码和输入摘要、环境信息、耗时 |
-| `predictions.parquet` | 分标的、信号日和预测步长的价格路径 |
-| `trades.parquet` | 成交及成本记录 |
-| `nav.parquet` | 策略和基线的日净值 |
-| `env.txt` | 运行环境依赖版本 |
-| `reproduce.sh` | 从同目录的 `run.json` 复跑 |
+| `report.md` | Evaluation report and metrics |
+| `run.json` | Parameters, source and input hashes, environment information, and timings |
+| `predictions.parquet` | Predicted price paths by symbol, signal date, and forecast step |
+| `trades.parquet` | Fills and transaction costs |
+| `nav.parquet` | Daily net asset value for the strategy and baselines |
+| `env.txt` | Dependency versions for the run environment |
+| `reproduce.sh` | Reruns the experiment using `run.json` from the same directory |
 
-在模型环境及同一份源码、数据、权重就绪的机器上，可用 `bash results/<run_id>/reproduce.sh` 复跑。保留本次运行使用的 `vendor/kronos/` checkout。
+On a machine with the model environment and the same source, data, and weights, rerun with `bash results/<run_id>/reproduce.sh`. Keep the `vendor/kronos/` checkout used for the run.
 
-## 7. 从 Mac 回传结果到服务器
+## 7. Transfer results from the Mac to the server
 
-仅替换第一行的 `<run_id>` 为实际运行 ID。执行后先在服务器建目录，再上传七个文件。
+Replace only `<run_id>` on the first line with the actual run ID. The commands create the server directory and upload all seven files.
 
 ```bash
 run_id='<run_id>'
@@ -93,15 +95,15 @@ ssh -i "$key" ubuntu@124.223.83.236 "mkdir -p '$remote_run'"
 scp -i "$key" "$local_run/"* "ubuntu@124.223.83.236:$remote_run/"
 ```
 
-SCP 参数使用绝对路径。带引号的本地路径中的 `~` 不会由 shell 展开，用 `"$HOME/…"` 指定密钥、用 `"$PWD/…"` 指定产物目录。路径含空格时保留双引号，通配符 `*` 放在引号之外。
+Use absolute paths for SCP arguments. The shell leaves `~` unexpanded inside quoted local paths. Use `"$HOME/…"` for the key and `"$PWD/…"` for the artifact directory. Keep double quotes around paths containing spaces and place the `*` wildcard outside the quotes.
 
-## 8. MPS 的坑
+## 8. MPS behavior
 
-- PyTorch 的个别 MPS 算子可能不受支持。遇到设备初始化或推理错误，适配器打印一次警告，把模型及分词器移到 CPU，并用 CPU 继续预测。
-- 首次跑会遇到 MPS 编译和预热。先跑一次样例，再用同一份配置复测耗时。
-- `sample_count` 越大，采样通常越慢、占用内存越高。先用 YAML 默认的 `sample_count: 1`，链路稳定后再用 `8` 对比。
-- 48 GB 统一内存足够用于 Kronos small 的默认串行评测。若自行并行，逐步增加批量或 `lookback`，避免一次把 `lookback × 批量` 拉满。当前评测逐标的调用，单次标的批量为 1。
+- Some PyTorch operations may lack MPS support. If device initialization or inference fails, the adapter prints one warning, moves the model and tokenizer to CPU, and continues predicting on CPU.
+- The first run includes MPS compilation and warm-up. Run the sample once, then measure again with the same configuration.
+- Larger `sample_count` values typically slow sampling and increase memory use. Start with the YAML default of `sample_count: 1` and compare with `8` once the pipeline is stable.
+- 48 GB of unified memory is sufficient for the default serial Kronos small evaluation. If you add parallelism, increase the batch size or `lookback` gradually and avoid maximizing `lookback × batch size` at once. The current evaluation processes one symbol per call, with a batch size of 1.
 
-## 9. 停止条件
+## 9. When to stop a run
 
-出现 OOM（内存不足）、NaN 或没有有效预测时，停止当前评测。先把批量降到 1（当前评测默认如此），将 `sample_count` 恢复为 1，必要时缩短 `lookback`。也可在 YAML 中设置 `device: cpu`，用样例数据复测。若预测仍为空，检查标的覆盖、行情长度、停牌标志和有效 OHLC，再重新评测。确认能够生成有限正价格和非空预测文件后再查看策略指标。
+Stop the evaluation if it runs out of memory (OOM), produces NaN, or yields no valid predictions. Reduce the batch size to 1 (the current evaluation default), restore `sample_count` to 1, and shorten `lookback` if needed. You can also set `device: cpu` in the YAML and retry with the sample data. If predictions are still empty, check symbol coverage, data length, suspension flags, and valid OHLC values before rerunning the evaluation. Confirm that the run produces finite positive prices and a nonempty predictions file before examining strategy metrics.

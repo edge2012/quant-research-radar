@@ -1,4 +1,4 @@
-"""检查整手、前视隔离、撮合限制和退市清偿。"""
+"""Check round lots, look-ahead prevention, order execution constraints, and delisting settlements."""
 
 import numpy as np
 import pandas as pd

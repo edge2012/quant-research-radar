@@ -1,4 +1,4 @@
-"""在无 Torch 环境回归 Kronos 的本地加载和 MPS 回退。"""
+"""Test local Kronos loading and MPS fallback without Torch."""
 
 import sys
 from types import SimpleNamespace
@@ -49,7 +49,7 @@ def test_kronos_retries_on_cpu_and_keeps_amount(tmp_path, monkeypatch, capsys):
             assert y_timestamp.dt.day.tolist() == [12, 13]
             assert pred_len == 2 and sample_count == 8 and not verbose
             if self.device == "mps":
-                raise NotImplementedError("MPS 采样算子不支持")
+                raise NotImplementedError("MPS does not support this sampling operator")
             return pd.DataFrame({"open": [11.0, 14.0], "close": [12.0, 13.0]}, index=y_timestamp)
 
     monkeypatch.setitem(sys.modules, "model", SimpleNamespace(
@@ -74,4 +74,4 @@ def test_kronos_retries_on_cpu_and_keeps_amount(tmp_path, monkeypatch, capsys):
     assert snapshots == [str(weights / "Kronos-Tokenizer-base"), str(weights / "Kronos-small")]
     assert attempts == ["mps", "cpu", "cpu"]
     assert seeds == [42, 42, 42]
-    assert capsys.readouterr().err.count("已切换到 CPU") == 1
+    assert capsys.readouterr().err.count("switched to CPU") == 1

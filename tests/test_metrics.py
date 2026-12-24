@@ -1,4 +1,4 @@
-"""用手算结果验证核心指标。"""
+"""Verify core metrics against hand-calculated values."""
 
 import math
 

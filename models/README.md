@@ -1,24 +1,26 @@
-# 模型 adapter 契约
+# Model adapter contract
 
-每个模型实现一个 adapter，只暴露两个方法：
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+Each model implements an adapter that exposes two methods.
 
 ```python
 class Adapter:
     def load(self, weights_dir: str, device: str) -> None:
-        """加载权重与分词器。"""
+        """Load the weights and tokenizer."""
 
     def predict(self, df: pd.DataFrame) -> pd.Series:
         """
-        df: 至少含 open/high/low/close，index 为时间戳
-        return: 未来 N 期预测（价格路径），index 为未来时间戳
+        df: Timestamp-indexed data with at least open/high/low/close columns
+        return: Predicted price path for the next N periods, indexed by future timestamps
         """
 ```
 
-评测层只调用这两个方法。**Adapter 不许碰 `eval/`。**
+The evaluation layer calls only these two methods. Keep adapter changes out of `eval/`.
 
-## 新增模型的步骤
+## Adding a model
 
-1. 在 `models/` 下建 `<model_name>/adapter.py`，实现上面两个方法
-2. 在 `registry/` 登记：权重版本、许可、论文、下载地址、参数量
-3. 跑 `tests/test_adapter_contract.py` 确认契约
-4. 在 `configs/` 加一份配置，跑 `eval/run.py`
+1. Create `models/<model_name>/adapter.py` and implement the two methods.
+2. Record the weights version, license, paper, download URL, and parameter count in `registry/`.
+3. Run `tests/test_adapter_contract.py` to verify the contract.
+4. Add a configuration in `configs/` and run `eval/run.py`.

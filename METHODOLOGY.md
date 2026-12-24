@@ -1,82 +1,84 @@
-# 评测方法（v0.1）
+# Evaluation methodology (v0.1)
 
-> 本节回答：**排序改善能否带来净超额收益？**
+[English](METHODOLOGY.md) | [简体中文](METHODOLOGY.zh-CN.md)
 
-## 0. 设计原则
+> **Does better ranking lead to excess returns after costs?**
 
-**评测层与模型无关。** 任何模型只要实现同一个 adapter 契约，就走同一套评测。
+## 0. Design principles
 
-判断「这是不是一个体系」的标准：**加第 20 个模型时，`eval/` 一行都不用改。**
+The evaluation layer is model-agnostic. Any model that implements the shared adapter contract follows the same protocol.
 
-## 1. Walk-forward 切窗
+Adding a twentieth model should require zero changes to `eval/`.
 
-- 训练 504 交易日 / 验证 63 / 测试 63，步长 63，尾窗截短
-- **只有训练段**拟合参数和标准化器；验证段选超参；测试段开始前冻结
-- 训练和验证剔除标签越界样本
-- 测试信号按 t 归窗，末尾留 6 日结算，跨窗持仓延续
-- **测试期必须晚于权重公开日**（否则训练数据可能已见过测试期）
+## 1. Walk-forward windows
 
-## 2. 信号与标签
+- Use 504 trading days for training, 63 for validation, and 63 for testing, with a step of 63. Truncate the final window.
+- Fit parameters and scalers only on the training period. Select hyperparameters on the validation period and freeze them before testing begins.
+- Drop training and validation samples whose labels extend beyond their respective periods.
+- Assign each test signal to a window by its signal date t. Leave 6 days at the end for settlement and carry positions across windows.
+- **Testing must start after the weights release date** to avoid overlap with dates the model may have seen during training.
 
-- 每 5 个交易日收盘后记为 t，用当时已发布的成分、行情、公司行为
-- 逐样本归一化**只看历史**（校验：改写未来数据后，历史分数必须不变）
-- 分数 = 预测第 6 日开盘价 / 预测第 1 日开盘价 − 1
-- 标签 = 对应实际开盘间含分红收益
+## 2. Signals and labels
 
-## 3. 组合构建
+- Every 5 trading days, record a signal at the close on day t using constituent membership, market data, and corporate actions published by that time.
+- Normalize each sample using only history. Verify that rewriting future data leaves historical scores unchanged.
+- Score = predicted day 6 open / predicted day 1 open − 1.
+- Label = the corresponding realized open-to-open return, including dividends.
 
-- 按分数取当日沪深300 前 30 等权
-- 初始 100 万元，次日开盘**先卖后买**
-- 100 股整手、可用现金、前 20 日日均成交额 1% 限额
-- 停牌 / 涨停买 / 跌停卖 → 拒单；未成交保留原仓或现金，下次调仓重算
-- 持仓停牌沿用最近价；退市按清偿额；未知按零并披露
-- **保留历史退市样本**，不从组合抹除
+## 3. Portfolio construction
 
-## 4. 成本
+- Select that day's top 30 CSI 300 constituents by score and weight them equally.
+- Start with CNY 1 million and execute at the next day's open, **selling before buying**.
+- Enforce 100-share lots, available cash, and a limit of 1% of the previous 20 days' average daily traded value.
+- Reject orders on suspensions, buys at the upper price limit, and sells at the lower price limit. Carry existing positions or cash for unfilled orders and recalculate at the next rebalance.
+- Value suspended holdings at the last available price. Apply the settlement amount on delisting and book unknown settlements at zero with disclosure.
+- Keep historical delisted stocks in the portfolio records.
 
-| 项 | 默认 | 压力测试 |
+## 4. Costs
+
+| Item | Default | Stress test |
 |---|---|---|
-| 佣金 | 3bp/边 | ×2 |
-| 滑点 | 5bp/边 | ×2 |
-| 印花税（卖） | 5bp | ×2 |
+| Commission | 3 bp per side | ×2 |
+| Slippage | 5 bp per side | ×2 |
+| Stamp tax (sell) | 5 bp | ×2 |
 
-## 5. 指标
+## 5. Metrics
 
-- **IC**：逐期横截面 Pearson（分数 vs 标签），跨期等权均值；常数截面记缺失并报次数
-- **RankIC**：平均并列秩的 Pearson
-- **Sharpe**：零无风险利率，√252 × 均值(r) / 标准差(r)，r 为扣费日净收益
-- **最大回撤**：max(1 − 净值 / 截至当日峰值)
-- **换手**：日单边 = 买卖成交总额 / (2 × 期初净值)，含零成交日取均值
+- **IC** is the equally weighted mean of cross-sectional Pearson correlations between scores and labels for each period. Treat constant cross-sections as missing and report their count.
+- **RankIC** is the Pearson correlation of ranks, averaging tied ranks.
+- **Net Sharpe** uses a zero risk-free rate and equals √252 × mean(r) / standard deviation(r), where r is the daily return after costs.
+- **Maximum drawdown** = max(1 − net asset value / running peak).
+- **Turnover** is the mean daily one-way turnover, including days with no trades. Daily one-way turnover = total traded value of buys and sells / (2 × opening net asset value).
 
-## 6. 双基线
+## 6. Baselines
 
-- 过去 20 日动量前 30
-- 全池等权（buy and hold）
+- Top 30 by trailing 20-day momentum
+- Equal-weight buy-and-hold across the full universe
 
-**RankIC 高只说明排序，另报毛利、费用、净利。**
+RankIC measures ranking. Report gross profit, costs, and net profit separately.
 
-## 7. 晋升门槛（进 GrinderAlpha 模拟盘）
+## 7. Promotion criteria for GrinderAlpha paper trading
 
-同时满足：
+All criteria must be met.
 
-1. 测试期 ≥ 50 期
-2. 年化净收益与净 Sharpe 均高于两条基线
-3. 最大回撤不更大
-4. **双倍成本仍有正超额**
+1. At least 50 test periods.
+2. Annualized net return and net Sharpe both exceed both baselines.
+3. Maximum drawdown is no higher than either baseline.
+4. Excess return remains positive at double the transaction costs.
 
-不满足 → 仅报研究结果。
+Otherwise, report research results only.
 
-## 8. 淘汰线
+## 8. Elimination threshold
 
-- RankIC < 0.02 **或** 净 Sharpe < 0，连续两个窗口 → 标「淘汰」
+Flag a model as eliminated if RankIC < 0.02 **or** net Sharpe < 0 in two consecutive windows.
 
-## 9. 样本量警示
+## 9. Sample size warning
 
-252 个交易日 ≈ 50 个测试期。**50 期在统计上很薄**——一个 Sharpe 0.5 可能纯属运气。所有报告必须标注：
+252 trading days yield about 50 test periods. This sample is small. A Sharpe ratio of 0.5 may occur by chance. Include the following statement in every report.
 
-> 本结果为初步评测（n≈50），不构成统计显著结论。
+> This preliminary evaluation (n≈50) does not support statistically significant conclusions.
 
-## 10. 合规
+## 10. Compliance
 
-- 评测是研究行为，不构成投资建议
-- 受限数据明细留本地，只发布授权汇总与校验值
+- Evaluations are for research and do not constitute investment advice.
+- Keep restricted data locally and publish only authorized summaries and checksums.

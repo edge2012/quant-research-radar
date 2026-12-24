@@ -1,4 +1,4 @@
-"""验证未来行情改写不会改变历史信号，并检查跨窗标签边界。"""
+"""Verify that changing future data leaves past signals intact and check label boundaries across windows."""
 
 import pandas as pd
 

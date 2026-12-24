@@ -1,4 +1,4 @@
-"""提供 Agent 可调用的预测和异步微调 HTTP 接口。"""
+"""Expose HTTP endpoints for agent predictions and asynchronous fine-tuning."""
 
 import os
 from contextlib import asynccontextmanager
@@ -16,7 +16,7 @@ from .jobs import JobQueueFull, Jobs, JobStatus
 
 
 class ModelInfo(BaseModel):
-    """模型列表公开的字段。"""
+    """Public fields in the model list."""
 
     name: str
     version: str
@@ -26,7 +26,7 @@ class ModelInfo(BaseModel):
 
 
 class Prediction(BaseModel):
-    """某一标的单个未来时间点的价格预测。"""
+    """A price prediction for one symbol at one future timestamp."""
 
     symbol: str
     timestamp: datetime
@@ -34,7 +34,7 @@ class Prediction(BaseModel):
 
 
 class PredictionResponse(BaseModel):
-    """预测路径及其复现运行标识。"""
+    """Predicted price path and run ID for reproduction."""
 
     run_id: str
     predictions: list[Prediction]
@@ -42,19 +42,19 @@ class PredictionResponse(BaseModel):
 
 
 class JobAccepted(BaseModel):
-    """已进入后台队列的微调任务。"""
+    """A fine-tuning job queued for background execution."""
 
     job_id: str
 
 
 def create_app(catalog: Catalog | None = None) -> FastAPI:
-    """创建 API，可在测试或部署时指定项目与结果目录。"""
+    """Create the API with optional project and results directories for testing or deployment."""
     catalog = catalog or Catalog()
     jobs = Jobs(catalog)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
-        """启动时恢复持久化的任务状态。"""
+        """Recover persisted job state on startup."""
         jobs.recover()
         yield
 
@@ -63,17 +63,17 @@ def create_app(catalog: Catalog | None = None) -> FastAPI:
 
     @router.get("/health")
     def health() -> dict:
-        """返回服务存活状态及已登记版本数。"""
+        """Return service liveness and the number of registered model versions."""
         return {"status": "ok", "models": len(catalog.models())}
 
     @router.get("/models", response_model=list[ModelInfo])
     def models():
-        """列出可配置的模型版本及其服务状态。"""
+        """List configurable model versions and their serving status."""
         return [entry.model_dump() for entry in catalog.models()]
 
     @router.post("/predict", response_model=PredictionResponse)
     def predict(request: PredictionRequest):
-        """运行预测并将结果写入实验目录。"""
+        """Run a prediction and write its results to the run directory."""
         try:
             run_id, predictions, meta = run_prediction(ExperimentConfig(**request.model_dump()), catalog)
         except ModelNotFound as exc:
@@ -89,17 +89,17 @@ def create_app(catalog: Catalog | None = None) -> FastAPI:
 
     @router.post("/finetune", response_model=JobAccepted, status_code=202)
     def finetune(request: FineTuneRequest, background_tasks: BackgroundTasks):
-        """校验模型和服务端快照路径，然后提交后台微调。"""
+        """Validate the model and server-side snapshot path, then queue fine-tuning."""
         try:
             entry = catalog.find(request.model, request.version)
         except ModelNotFound as exc:
             raise HTTPException(404, str(exc)) from exc
         if entry.status != "ready":
-            raise HTTPException(409, f"模型当前不可微调：{entry.name}@{entry.version}")
+            raise HTTPException(409, f"Model is currently unavailable for fine-tuning: {entry.name}@{entry.version}")
         data_root = catalog.path(Path(os.environ.get("RADAR_DATA_ROOT", "data"))).resolve()
         path = catalog.path(request.dataset_path).resolve()
         if not path.is_relative_to(data_root) or path.suffix.lower() != ".parquet" or not path.is_file():
-            raise HTTPException(422, "dataset_path 须指向 RADAR_DATA_ROOT 内的现有 Parquet 文件")
+            raise HTTPException(422, "dataset_path must point to an existing Parquet file within RADAR_DATA_ROOT")
         try:
             job_id = jobs.submit()
         except JobQueueFull as exc:
@@ -109,10 +109,10 @@ def create_app(catalog: Catalog | None = None) -> FastAPI:
 
     @router.get("/jobs/{job_id}", response_model=JobStatus)
     def job(job_id: str):
-        """轮询任务状态或已完成的运行标识。"""
+        """Poll job status or retrieve the completed run ID."""
         status = jobs.get(job_id)
         if status is None:
-            raise HTTPException(404, "任务不存在")
+            raise HTTPException(404, "Job not found")
         return status
 
     application.include_router(router)

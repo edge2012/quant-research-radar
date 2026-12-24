@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 if ! command -v uv >/dev/null 2>&1; then
-    echo "请先安装 uv，可运行 brew install uv。" >&2
+    echo "Install uv first with brew install uv." >&2
     exit 1
 fi
 for python in python3.11 python3; do
@@ -15,7 +15,7 @@ for python in python3.11 python3; do
     python=""
 done
 if [[ -z "$python" ]]; then
-    echo "需要 Python 3.11 或更新版本，可运行 brew install python@3.11。" >&2
+    echo "Python 3.11 or later is required. Install it with brew install python@3.11." >&2
     exit 1
 fi
 
@@ -25,15 +25,15 @@ if [[ ! -d vendor/kronos ]]; then
     git -C vendor/kronos checkout --detach 67b630e67f6a18c9e9be918d9b4337c960db1e9a
 fi
 if [[ ! -f vendor/kronos/model/__init__.py ]]; then
-    echo "vendor/kronos 缺少 Kronos 的 model 源码，请检查现有目录并重新运行 setup。" >&2
+    echo "Kronos model source is missing from vendor/kronos. Check the existing directory and rerun setup." >&2
     exit 1
 fi
 
 uv sync --extra model --python "$(command -v "$python")"
 
-# 把 HF 缓存限制在项目内，避免写 ~/.cache/huggingface
+# Default the Hugging Face cache to the project to avoid writing to ~/.cache/huggingface.
 export HF_HOME="${HF_HOME:-$PWD/.hf_home}"
-# huggingface-hub 1.x 已把 huggingface-cli 改名 hf，用 Python API 最稳（跨版本不变）
+# huggingface-hub 1.x renamed huggingface-cli to hf. The Python API works across versions.
 .venv/bin/python - <<'PY'
 from huggingface_hub import snapshot_download
 
@@ -50,11 +50,11 @@ for repo, revision, target in (
 PY
 
 if [[ -f data/raw/csi300.parquet ]]; then
-    echo "已找到 data/raw/csi300.parquet。"
+    echo "Found data/raw/csi300.parquet."
 else
-    echo "未找到 data/raw/csi300.parquet。请导出真实行情，或先运行样例数据脚本。"
+    echo "data/raw/csi300.parquet is missing. Export market data or run the sample data script."
     echo "  uv run python scripts/make_sample_data.py"
-    echo "样例写入 data/raw/csi300_sample.parquet，请按 docs/MACBOOK.md 使用样例配置。"
+    echo "The sample is written to data/raw/csi300_sample.parquet. See docs/MACBOOK.md for the sample configuration."
 fi
-echo "真实数据就位后运行："
+echo "Run the following once real market data is available."
 echo "  uv run radar eval --config configs/kronos-small.yaml"

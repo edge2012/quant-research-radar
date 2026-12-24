@@ -1,4 +1,4 @@
-"""在预测、微调和统一评测入口中生成可复现产物。"""
+"""Generate reproducible artifacts for prediction, fine-tuning, and evaluation."""
 
 import json
 import os
@@ -23,19 +23,19 @@ from .windows import walk_forward
 
 PRED_COLUMNS = ["symbol", "timestamp", "value", "signal_timestamp", "step"]
 SCORE_COLUMNS = ["timestamp", "symbol", "score", "label", "window"]
-WARNING = "本结果为初步评测（n≈50），不构成统计显著结论。"
+WARNING = "This preliminary evaluation (n≈50) does not support statistically significant conclusions."
 
 
 def _load(config: ExperimentConfig, catalog: Catalog, run: Run, expected: dict | None):
-    """冻结数据及权重来源，校验输入，然后懒加载模型。"""
+    """Pin data and weight sources, verify inputs, and load the model on demand."""
     entry = catalog.find(config.model, config.version)
     if entry.status != "ready":
-        raise ModelUnavailable(f"模型当前不可执行：{entry.name}@{entry.version} ({entry.status})")
+        raise ModelUnavailable(f"Model is currently unavailable: {entry.name}@{entry.version} ({entry.status})")
     path = config.dataset_path
     if path is None and expected is None:
         path = os.environ.get("RADAR_DATASET_PATH")
     if path is None and config.model != "mock":
-        raise ValueError("须提供本地 dataset_path 或 RADAR_DATASET_PATH")
+        raise ValueError("Provide a local dataset_path or set RADAR_DATASET_PATH")
     weights_path = config.weights_path or entry.weights_path
     weights = catalog.path(weights_path) if weights_path else None
     path = catalog.path(path) if path else None
@@ -54,7 +54,7 @@ def _load(config: ExperimentConfig, catalog: Catalog, run: Run, expected: dict |
     if expected is not None:
         run.verify(expected, **hashes)
         if expected.get("model_entry") != entry.model_dump():
-            raise ValueError("复现输入校验失败：model_entry")
+            raise ValueError("Reproduction input check failed: model_entry")
 
     started = perf_counter()
     adapter = catalog.adapter(
@@ -66,7 +66,7 @@ def _load(config: ExperimentConfig, catalog: Catalog, run: Run, expected: dict |
 
 
 def _history_by_symbol(data: pd.DataFrame, *, include_activity: bool = False) -> dict[str, pd.DataFrame]:
-    """准备各标的的有效历史，按模型需要保留成交字段。"""
+    """Prepare valid history for each symbol and retain trading fields required by the model."""
     if "suspended" in data:
         data = data.loc[~data["suspended"].fillna(False)]
     columns = OHLC + [column for column in ("volume", "amount") if include_activity and column in data]
@@ -77,21 +77,21 @@ def _history_by_symbol(data: pd.DataFrame, *, include_activity: bool = False) ->
 
 
 def _path(adapter: BaseAdapter, history: pd.DataFrame, date: pd.Timestamp, horizon: int) -> pd.Series:
-    """检验 adapter 输出价格路径与时间戳。"""
+    """Validate the price path and timestamps returned by the adapter."""
     result = adapter.predict(history.copy())
     if not isinstance(result, pd.Series) or not isinstance(result.index, pd.DatetimeIndex):
-        raise ValueError("adapter 必须返回以未来时间戳为索引的 Series")
+        raise ValueError("The adapter must return a Series indexed by future timestamps")
     if len(result) != horizon or not np.isfinite(result).all() or (result <= 0).any():
-        raise ValueError("adapter 必须返回 horizon 个有限正价格")
+        raise ValueError("The adapter must return horizon finite positive prices")
     if not result.index.is_unique or not result.index.is_monotonic_increasing or (result.index <= date).any():
-        raise ValueError("adapter 返回的时间戳必须唯一、递增且晚于信号日")
+        raise ValueError("Adapter timestamps must be unique, increasing, and later than the signal date")
     return result
 
 
 def run_prediction(
     config: ExperimentConfig, catalog: Catalog, expected: dict | None = None,
 ) -> tuple[str, pd.DataFrame, dict]:
-    """对每个标的最新历史生成路径并发布预测产物。"""
+    """Generate paths from the latest history for each symbol and publish prediction artifacts."""
     run = Run(catalog, "predict", config.model_dump())
     data, adapter, entry, hashes = _load(config, catalog, run, expected)
     started = perf_counter()
@@ -100,7 +100,7 @@ def run_prediction(
     for symbol in config.symbols:
         history = histories.get(symbol, pd.DataFrame()).tail(config.lookback)
         if len(history) < config.lookback:
-            raise ValueError(f"{symbol} 的有效历史少于 lookback={config.lookback}")
+            raise ValueError(f"{symbol} has fewer than lookback={config.lookback} valid historical bars")
         date = history.index[-1]
         path = _path(adapter, history, date, config.horizon)
         records.extend((symbol, day, float(value), date, step)
@@ -116,15 +116,15 @@ def run_prediction(
     run.publish(
         predictions=predictions, trades=pd.DataFrame(columns=TRADE_COLUMNS),
         nav=pd.DataFrame(columns=NAV_COLUMNS),
-        report=(f"# 预测 · {entry.name}@{entry.version}\n\n"
-                f"标的数 {len(config.symbols)}，预测点数 {len(predictions)}。\n\n{WARNING}\n"),
+        report=(f"# Prediction · {entry.name}@{entry.version}\n\n"
+                f"Symbols: {len(config.symbols)}. Forecast points: {len(predictions)}.\n\n{WARNING}\n"),
         extra={"model_entry": entry.model_dump()}, **hashes,
     )
     return run.run_id, predictions, meta
 
 
 def _label(rows: pd.DataFrame, dates: pd.DatetimeIndex) -> float:
-    """求实际开盘间收益，计入持有期间现金分红和退市清偿。"""
+    """Compute realized open-to-open returns including cash dividends and delisting settlements during the holding period."""
     holding = rows.reindex(dates)
     first, last = holding.iloc[0], holding.iloc[-1]
     if pd.isna(first["open"]) or first["suspended"] or first["delisted"]:
@@ -142,11 +142,11 @@ def _label(rows: pd.DataFrame, dates: pd.DatetimeIndex) -> float:
 
 
 def _evaluation_signals(data, calendar, dates, adapter, config):
-    """逐日生成模型分数、标签和两条基线的目标名单。"""
+    """Generate model scores, labels, and target lists for both baselines by day."""
     if config.top_n >= len(config.symbols):
         print(
-            f"警告：top_n={config.top_n} ≥ 标的数 {len(config.symbols)}，"
-            "model 与 momentum20 都会持有全部标的，两条策略将完全一致（信号无区分度）。",
+            f"Warning: top_n={config.top_n} ≥ the number of symbols ({len(config.symbols)}). "
+            "Both model and momentum20 will hold all symbols and follow identical strategies (the signals do not distinguish holdings).",
             file=sys.stderr,
         )
     histories = _history_by_symbol(data, include_activity=config.model == "kronos")
@@ -181,7 +181,7 @@ def _evaluation_signals(data, calendar, dates, adapter, config):
                 for step, (target, (predicted_date, value)) in enumerate(zip(future, path.items()), 1)
             )
             ranked.append((symbol, score))
-        # 无有效信号时延续持仓，避免数据缺口触发清仓。
+        # Carry positions forward when no valid signal exists so data gaps do not trigger liquidation.
         for ranking, targets in ((ranked, model_targets), (momentum, momentum_targets)):
             if ranking:
                 ranking.sort(key=lambda item: (-item[1], item[0]))
@@ -194,28 +194,28 @@ def _evaluation_signals(data, calendar, dates, adapter, config):
 
 
 def _portfolio_metrics(nav: pd.DataFrame, initial_cash: float) -> dict:
-    """汇总一条净值曲线的收益、费用、风险和成交指标。"""
+    """Summarize return, costs, risk, and trading metrics for one net asset value series."""
     ending = nav["nav"].iloc[-1]
     fees = nav["cost"].sum()
     return {
-        "年化净收益": (ending / initial_cash) ** (252 / len(nav)) - 1,
-        "净 Sharpe": sharpe(nav["net_return"]),
-        "最大回撤": max_drawdown(pd.concat([pd.Series([initial_cash]), nav["nav"]], ignore_index=True)),
-        "换手": turnover(nav["amount"], nav["opening_nav"]),
-        "毛利": ending - initial_cash + fees,
-        "费用": fees,
-        "净利": ending - initial_cash,
-        "未知退市清偿数": int(nav["unknown_settlements"].sum()),
+        "Annualized net return": (ending / initial_cash) ** (252 / len(nav)) - 1,
+        "Net Sharpe": sharpe(nav["net_return"]),
+        "Maximum drawdown": max_drawdown(pd.concat([pd.Series([initial_cash]), nav["nav"]], ignore_index=True)),
+        "Turnover": turnover(nav["amount"], nav["opening_nav"]),
+        "Gross profit": ending - initial_cash + fees,
+        "Costs": fees,
+        "Net profit": ending - initial_cash,
+        "Unknown delisting settlements": int(nav["unknown_settlements"].sum()),
     }
 
 
 def _fmt(value) -> str:
-    """将缺失指标显示为短横线。"""
+    """Show missing metrics as a dash."""
     return f"{value:.6g}" if pd.notna(value) else "—"
 
 
 def _quality(scores, dates, nav, windows, portfolios, primary):
-    """计算缺失截面、窗口淘汰线及样本晋升条件。"""
+    """Check missing cross-sections, per-window elimination thresholds, and eligibility for promotion."""
     test_dates = pd.DatetimeIndex(list(dates))
     pearson = correlations(scores, dates=test_dates)
     rank = correlations(scores, rank=True, dates=test_dates)
@@ -235,45 +235,45 @@ def _quality(scores, dates, nav, windows, portfolios, primary):
 
     model, stress = portfolios["model"], portfolios["model_stress"]
     promote = len(test_dates) >= 50 and all(
-        model["年化净收益"] > portfolios[baseline]["年化净收益"]
-        and model["净 Sharpe"] > portfolios[baseline]["净 Sharpe"]
-        and model["最大回撤"] <= portfolios[baseline]["最大回撤"]
-        and stress["年化净收益"] > portfolios[f"{baseline}_stress"]["年化净收益"]
+        model["Annualized net return"] > portfolios[baseline]["Annualized net return"]
+        and model["Net Sharpe"] > portfolios[baseline]["Net Sharpe"]
+        and model["Maximum drawdown"] <= portfolios[baseline]["Maximum drawdown"]
+        and stress["Annualized net return"] > portfolios[f"{baseline}_stress"]["Annualized net return"]
         for baseline in ("momentum20", "equal_weight_hold")
     )
-    status = "淘汰" if eliminated else "符合模拟盘门槛" if promote else "研究"
+    status = "Eliminated" if eliminated else "Eligible for paper trading" if promote else "Research"
     return pearson, rank, diagnostics, status
 
 
 def _report(entry, run, scores, dates, nav, windows, portfolios, primary) -> str:
-    """渲染榜单、指标、窗口诊断及实际样本量。"""
+    """Render the leaderboard, metrics, window diagnostics, and actual sample counts."""
     pearson, rank, diagnostics, status = _quality(scores, dates, nav, windows, portfolios, primary)
     metrics = portfolios[primary]
-    dataset = "合成日频" if run.config["dataset_path"] is None else "本地日频快照"
-    if dataset == "合成日频":
-        status = f"合成演练 · {status}"
+    dataset = "Synthetic daily data" if run.config["dataset_path"] is None else "Local daily snapshot"
+    if dataset == "Synthetic daily data":
+        status = f"Synthetic run · {status}"
     paired = scores.dropna(subset=["score", "label"]).groupby("timestamp")
     constant = ((paired.size() >= 2) & (paired[["score", "label"]].nunique().min(axis=1) < 2)).sum()
     lines = [
-        f"# 评测 · {entry.name}@{entry.version}", "",
-        "| 模型 | 版本 | 论文 | 数据集 | IC | RankIC | 净 Sharpe | 最大回撤 | 换手 | 结论 | 状态 |",
+        f"# Evaluation · {entry.name}@{entry.version}", "",
+        "| Model | Version | Paper | Dataset | IC | RankIC | Net Sharpe | Maximum drawdown | Turnover | Finding | Status |",
         "|---|---|---|---|---:|---:|---:|---:|---:|---|---|",
         f"| {entry.name} | {entry.version} | {entry.paper or '—'} | {dataset} | {_fmt(pearson.mean())} |"
-        f" {_fmt(rank.mean())} | {_fmt(metrics['净 Sharpe'])} | {_fmt(metrics['最大回撤'])} |"
-        f" {_fmt(metrics['换手'])} | 净利 {_fmt(metrics['净利'])} | {status} |",
-        "", f"测试信号期数 {len(dates)}，有效 IC 截面 {pearson.count()}，"
-        f"缺失截面 {pearson.isna().sum()}，其中常数截面 {constant}。",
-        f"可配对标的样本 {scores['label'].count()}，缺失标签 {scores['label'].isna().sum()}。",
-        "未知退市清偿按零入账，次数按策略列示。毛利按净利加回实际费用计算。",
-        "", f"> {WARNING}", "", "## 组合指标", "",
-        "| 策略 | " + " | ".join(metrics) + " |",
+        f" {_fmt(rank.mean())} | {_fmt(metrics['Net Sharpe'])} | {_fmt(metrics['Maximum drawdown'])} |"
+        f" {_fmt(metrics['Turnover'])} | Net profit {_fmt(metrics['Net profit'])} | {status} |",
+        "", f"Test signal periods: {len(dates)}. Valid IC cross-sections: {pearson.count()}. "
+        f"Missing cross-sections: {pearson.isna().sum()} (constant: {constant}).",
+        f"Symbol samples with labels: {scores['label'].count()}. Missing labels: {scores['label'].isna().sum()}.",
+        "Unknown delisting settlements are booked at zero and counted by strategy. Gross profit equals net profit plus actual costs.",
+        "", f"> {WARNING}", "", "## Portfolio metrics", "",
+        "| Strategy | " + " | ".join(metrics) + " |",
         "|---|" + "---:|" * len(metrics),
     ]
     lines.extend(f"| {name} | " + " | ".join(map(_fmt, values.values())) + " |"
                  for name, values in portfolios.items())
     lines += [
-        "", "## 测试窗", "",
-        "| 窗口 | 测试起日 | 信号数 | RankIC | 净 Sharpe |",
+        "", "## Test windows", "",
+        "| Window | Test start | Signals | RankIC | Net Sharpe |",
         "|---:|---|---:|---:|---:|",
     ]
     lines.extend(f"| {index} | {start} | {count} | {_fmt(ric)} | {_fmt(sr)} |"
@@ -282,21 +282,21 @@ def _report(entry, run, scores, dates, nav, windows, portfolios, primary) -> str
 
 
 def run_evaluation(config: ExperimentConfig, catalog: Catalog, expected: dict | None = None) -> str:
-    """运行冻结权重的滚动评测，连续撮合并写入七个结果文件。"""
+    """Run walk-forward evaluation with frozen weights, continuous order execution, and seven output files."""
     run = Run(catalog, "eval", config.model_dump())
     if config.rebalance_every > config.horizon:
         print(
-            f"警告：rebalance_every={config.rebalance_every} > horizon={config.horizon}："
-            "持仓会超过预测有效期，IC 与组合收益测的不是同一件事。建议两者相等。",
+            f"Warning: rebalance_every={config.rebalance_every} > horizon={config.horizon}. "
+            "Positions outlast the forecast horizon, so IC and portfolio returns cover different periods. Use equal settings to align them.",
             file=sys.stderr,
         )
     data, adapter, entry, hashes = _load(config, catalog, run, expected)
     calendar = pd.DatetimeIndex(data["timestamp"].unique()).sort_values()
     all_windows = list(walk_forward(calendar, config.windows, config.horizon))
     if not all_windows:
-        raise ValueError("行情长度不足以形成可结算的测试窗")
+        raise ValueError("Market history is too short for a test window with settleable signals")
     if config.model != "mock" and not entry.released_at:
-        raise ValueError("评测前须在注册表登记模型权重公开日 released_at")
+        raise ValueError("Register the model weights release date as released_at before running evaluation")
     cutoffs = [
         pd.Timestamp(value).tz_localize(None).normalize()
         for value in (entry.released_at, entry.trained_through)
@@ -308,13 +308,13 @@ def run_evaluation(config: ExperimentConfig, catalog: Catalog, expected: dict | 
         windows = [window for window in all_windows if window.test[0] > bound]
         if not windows:
             raise ValueError(
-                f"没有测试窗晚于权重公开日/微调末日 {bound.date()}；"
-                "请缩短 train/val 或补充更晚的行情"
+                f"No test window starts after the weights release or fine-tuning cutoff date {bound.date()}. "
+                "Shorten train/val or add more recent market data"
             )
         if len(windows) < len(all_windows):
             print(
-                f"提示：跳过 {len(all_windows) - len(windows)} 个测试期不晚于 {bound.date()} 的窗口"
-                "（防止用到模型训练期的数据）",
+                f"Skipped {len(all_windows) - len(windows)} test windows starting on or before {bound.date()} "
+                "(to avoid data from the model's training period)",
                 file=sys.stderr,
             )
     first_test = windows[0].test[0]
@@ -328,7 +328,7 @@ def run_evaluation(config: ExperimentConfig, catalog: Catalog, expected: dict | 
     predictions, scores, targets = _evaluation_signals(data, calendar, dates, adapter, config)
     run.mark("signals", started)
     if predictions.empty:
-        raise ValueError("可结算测试窗内没有符合 lookback 的预测样本")
+        raise ValueError("No prediction samples meet lookback in test windows with settleable signals")
 
     started = perf_counter()
     last_day = calendar.get_loc(max(dates)) + config.horizon
@@ -360,10 +360,10 @@ def run_finetune(
     request: FineTuneRequest, catalog: Catalog, expected: dict | None = None,
     progress: Callable[[float], None] | None = None,
 ) -> str:
-    """训练支持该能力的 adapter，并发布权重和复现记录。"""
+    """Train an adapter that supports fine-tuning and publish its weights and reproduction metadata."""
     entry: ModelEntry = catalog.find(request.model, request.version)
     if entry.status != "ready":
-        raise ModelUnavailable(f"模型当前不可微调：{entry.name}@{entry.version} ({entry.status})")
+        raise ModelUnavailable(f"Model is currently unavailable for fine-tuning: {entry.name}@{entry.version} ({entry.status})")
     run = Run(catalog, "finetune", request.model_dump())
     path = catalog.path(request.dataset_path)
     source_weights = catalog.path(entry.weights_path) if entry.weights_path else None
@@ -378,12 +378,12 @@ def run_finetune(
     if expected is not None:
         run.verify(expected, **hashes)
         if expected.get("model_entry") != entry.model_dump():
-            raise ValueError("复现输入校验失败：model_entry")
+            raise ValueError("Reproduction input check failed: model_entry")
     started = perf_counter()
     adapter = catalog.adapter(entry, source_weights, request.config.device, request.config.seed)
     fit = getattr(adapter, "finetune", None)
     if fit is None:
-        raise ModelUnavailable(f"模型未实现微调：{entry.name}@{entry.version}")
+        raise ModelUnavailable(f"Model does not implement fine-tuning: {entry.name}@{entry.version}")
     run.mark("adapter_load", started)
     if progress is not None:
         progress(0.3)
@@ -398,9 +398,9 @@ def run_finetune(
         return run.publish(
             predictions=pd.DataFrame(columns=PRED_COLUMNS), trades=pd.DataFrame(columns=TRADE_COLUMNS),
             nav=pd.DataFrame(columns=NAV_COLUMNS),
-            report=(f"# 微调 · {entry.name}@{entry.version}\n\n"
-                    f"可调用版本为 `{run.run_id}`。\n\n"
-                    "| 训练统计 | 数值 |\n|---|---:|\n"
+            report=(f"# Fine-tuning · {entry.name}@{entry.version}\n\n"
+                    f"Use version `{run.run_id}` for prediction requests.\n\n"
+                    "| Training statistic | Value |\n|---|---:|\n"
                     + "".join(f"| {key} | {_fmt(value)} |\n" for key, value in stats.items())
                     + f"\n> {WARNING}\n"),
             checkpoint=weights, extra={
@@ -412,7 +412,7 @@ def run_finetune(
 
 
 def reproduce(manifest: Path, catalog: Catalog) -> str:
-    """以清单中的配置重跑指定操作，校验源码、数据和初始权重。"""
+    """Rerun the operation from the manifest configuration and verify the source, data, and initial weights."""
     run = json.loads(manifest.read_text(encoding="utf-8"))
     if run["operation"] == "finetune":
         return run_finetune(FineTuneRequest.model_validate(run["config"]), catalog, run)
@@ -421,4 +421,4 @@ def reproduce(manifest: Path, catalog: Catalog) -> str:
         return run_prediction(config, catalog, run)[0]
     if run["operation"] == "eval":
         return run_evaluation(config, catalog, run)
-    raise ValueError(f"未知运行类型：{run['operation']}")
+    raise ValueError(f"Unknown run operation: {run['operation']}")

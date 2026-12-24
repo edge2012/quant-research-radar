@@ -1,4 +1,4 @@
-"""验证无 torch 环境下的 Agent 服务和后台微调入口。"""
+"""Test the agent API and background fine-tuning without Torch."""
 
 import json
 
@@ -56,7 +56,7 @@ def test_finetune_job_persists_and_publishes_a_callable_version(tmp_path):
         assert client.post("/v1/predict", json=PREDICT | {"version": run_id}).status_code == 200
 
 def test_ready_requires_weights(tmp_path):
-    """registry 写 ready 但权重不在本地时，不能对外报 ready。"""
+    """Report the model as unavailable when local weights are missing, even if the registry says ready."""
     from radar.catalog import Catalog
 
     (tmp_path / "registry").mkdir()
