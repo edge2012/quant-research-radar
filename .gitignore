@@ -8,6 +8,7 @@ __pycache__/
 data/raw/
 data/cache/
 weights/
+vendor/kronos/
 # 单次运行默认不提交；要发布用 git add -f results/<run_id>/
 results/*/
 !results/.gitkeep

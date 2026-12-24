@@ -13,9 +13,9 @@ OPTIONAL_FLAGS = {"delisted": False}
 OPTIONAL_NUMBERS = {"dividend": 0.0, "settlement": np.nan}
 
 
-def synthetic_data(symbols: list[str], seed: int) -> pd.DataFrame:
+def synthetic_data(symbols: list[str], seed: int, *, start: str = "2020-01-02") -> pd.DataFrame:
     """生成约三年半工作日的示例 OHLC 与可交易状态。"""
-    dates = pd.bdate_range("2020-01-02", periods=850)
+    dates = pd.bdate_range(start, periods=850)
     frames = []
     for symbol in symbols:
         symbol_seed = int.from_bytes(hashlib.sha256(symbol.encode()).digest()[:8], "little")

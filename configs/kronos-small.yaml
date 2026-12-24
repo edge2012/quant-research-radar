@@ -8,4 +8,5 @@ windows: {train: 504, val: 63, test: 63, step: 63}
 costs: {commission_bp: 3, slippage_bp: 5, stamp_tax_bp: 5, stress: false}
 seed: 42
 dataset_path: data/raw/csi300.parquet
-device: mps
+device: auto
+sample_count: 1

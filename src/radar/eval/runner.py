@@ -56,17 +56,21 @@ def _load(config: ExperimentConfig, catalog: Catalog, run: Run, expected: dict |
             raise ValueError("复现输入校验失败：model_entry")
 
     started = perf_counter()
-    adapter = catalog.adapter(entry, weights, config.device, config.seed, config.horizon)
+    adapter = catalog.adapter(
+        entry, weights, config.device, config.seed, config.horizon,
+        lookback=config.lookback, sample_count=config.sample_count,
+    )
     run.mark("adapter_load", started)
     return data, adapter, entry, hashes
 
 
-def _history_by_symbol(data: pd.DataFrame) -> dict[str, pd.DataFrame]:
-    """准备仅含有效历史 OHLC 的标的序列。"""
+def _history_by_symbol(data: pd.DataFrame, *, include_activity: bool = False) -> dict[str, pd.DataFrame]:
+    """准备各标的的有效历史，按模型需要保留成交字段。"""
     if "suspended" in data:
         data = data.loc[~data["suspended"].fillna(False)]
+    columns = OHLC + [column for column in ("volume", "amount") if include_activity and column in data]
     return {
-        symbol: rows.set_index("timestamp")[OHLC].dropna()
+        symbol: rows.set_index("timestamp")[columns].dropna(subset=OHLC)
         for symbol, rows in data.groupby("symbol")
     }
 
@@ -91,7 +95,7 @@ def run_prediction(
     data, adapter, entry, hashes = _load(config, catalog, run, expected)
     started = perf_counter()
     records = []
-    histories = _history_by_symbol(data)
+    histories = _history_by_symbol(data, include_activity=config.model == "kronos")
     for symbol in config.symbols:
         history = histories.get(symbol, pd.DataFrame()).tail(config.lookback)
         if len(history) < config.lookback:
@@ -138,7 +142,7 @@ def _label(rows: pd.DataFrame, dates: pd.DatetimeIndex) -> float:
 
 def _evaluation_signals(data, calendar, dates, adapter, config):
     """逐日生成模型分数、标签和两条基线的目标名单。"""
-    histories = _history_by_symbol(data)
+    histories = _history_by_symbol(data, include_activity=config.model == "kronos")
     market = {symbol: rows.set_index("timestamp") for symbol, rows in data.groupby("symbol")}
     as_of = data.loc[data["in_universe"]].groupby("timestamp")["symbol"].agg(list)
     scores, predictions = [], []

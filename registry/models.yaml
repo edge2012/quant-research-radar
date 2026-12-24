@@ -6,6 +6,7 @@
 - name: kronos
   version: small
   params_m: 24.7
-  status: scaffold
-  weights_path: weights/kronos-small
+  status: ready
+  weights_path: weights
+  released_at: 2025-09-09
   paper: https://arxiv.org/abs/2508.02739

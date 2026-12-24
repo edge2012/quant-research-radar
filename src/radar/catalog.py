@@ -87,10 +87,14 @@ class Catalog:
                 return entry
         raise ModelNotFound(f"模型未登记：{name}@{version}")
 
-    def adapter(self, entry: ModelEntry, weights: Path | None, device: str, seed: int, horizon: int = 6):
+    def adapter(
+        self, entry: ModelEntry, weights: Path | None, device: str, seed: int, horizon: int = 6,
+        *, lookback: int = 128, sample_count: int = 1,
+    ):
         """按需创建和加载一个请求专用 adapter。"""
         if entry.status != "ready":
             raise ModelUnavailable(f"模型当前不可执行：{entry.name}@{entry.version} ({entry.status})")
-        adapter = get(entry.name)(horizon=horizon, seed=seed)
+        options = {"lookback": lookback, "sample_count": sample_count} if entry.name == "kronos" else {}
+        adapter = get(entry.name)(horizon=horizon, seed=seed, **options)
         adapter.load(str(weights) if weights is not None else "", device)
         return adapter

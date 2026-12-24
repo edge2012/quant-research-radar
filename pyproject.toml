@@ -14,7 +14,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest", "httpx"]
 # 仅在 MacBook 模型环境安装。
-model = ["torch", "huggingface-hub", "transformers"]
+model = ["torch>=2", "huggingface-hub>=0.33.1,<1", "einops", "tqdm", "safetensors"]
 
 [project.scripts]
 radar = "radar.serving.cli:app"

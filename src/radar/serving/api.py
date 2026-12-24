@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi import APIRouter, BackgroundTasks, FastAPI, HTTPException
 from pydantic import BaseModel
 
 from radar.catalog import Catalog, ModelNotFound, ModelUnavailable
@@ -58,19 +58,20 @@ def create_app(catalog: Catalog | None = None) -> FastAPI:
         jobs.recover()
         yield
 
-    application = FastAPI(title="quant-research-radar", version="0.1.0", lifespan=lifespan)
+    application = FastAPI(title="quant-research-radar", version="0.2.0", lifespan=lifespan)
+    router = APIRouter(prefix="/v1")
 
-    @application.get("/health")
+    @router.get("/health")
     def health() -> dict:
         """返回服务存活状态及已登记版本数。"""
         return {"status": "ok", "models": len(catalog.models())}
 
-    @application.get("/models", response_model=list[ModelInfo])
+    @router.get("/models", response_model=list[ModelInfo])
     def models():
         """列出可配置的模型版本及其服务状态。"""
         return [entry.model_dump() for entry in catalog.models()]
 
-    @application.post("/predict", response_model=PredictionResponse)
+    @router.post("/predict", response_model=PredictionResponse)
     def predict(request: PredictionRequest):
         """运行预测并将结果写入实验目录。"""
         try:
@@ -86,7 +87,7 @@ def create_app(catalog: Catalog | None = None) -> FastAPI:
             "meta": meta,
         }
 
-    @application.post("/finetune", response_model=JobAccepted, status_code=202)
+    @router.post("/finetune", response_model=JobAccepted, status_code=202)
     def finetune(request: FineTuneRequest, background_tasks: BackgroundTasks):
         """校验模型和服务端快照路径，然后提交后台微调。"""
         try:
@@ -106,7 +107,7 @@ def create_app(catalog: Catalog | None = None) -> FastAPI:
         background_tasks.add_task(jobs.execute, job_id, request.model_copy(update={"dataset_path": str(path)}))
         return {"job_id": job_id}
 
-    @application.get("/jobs/{job_id}", response_model=JobStatus)
+    @router.get("/jobs/{job_id}", response_model=JobStatus)
     def job(job_id: str):
         """轮询任务状态或已完成的运行标识。"""
         status = jobs.get(job_id)
@@ -114,6 +115,7 @@ def create_app(catalog: Catalog | None = None) -> FastAPI:
             raise HTTPException(404, "任务不存在")
         return status
 
+    application.include_router(router)
     return application
 
 

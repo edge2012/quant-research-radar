@@ -64,6 +64,7 @@ class ExperimentConfig(PredictionRequest):
     dataset_path: str | None = None
     weights_path: str | None = None
     device: str = "cpu"
+    sample_count: int = Field(default=1, ge=1)
     seed: int = Field(default=42, ge=0)
     windows: WindowSettings = Field(default_factory=WindowSettings)
     costs: CostSettings = Field(default_factory=CostSettings)
