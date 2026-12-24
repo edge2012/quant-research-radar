@@ -1,4 +1,4 @@
-"""模型推理的公共接口。"""
+"""Shared interface for model inference."""
 
 from abc import ABC, abstractmethod
 
@@ -6,7 +6,7 @@ import pandas as pd
 
 
 class BaseAdapter(ABC):
-    """以历史 OHLC 预测未来价格路径。"""
+    """Predict a future price path from historical OHLC."""
 
     def __init__(self, *, horizon: int = 6, seed: int = 42):
         self.horizon = horizon
@@ -14,8 +14,8 @@ class BaseAdapter(ABC):
 
     @abstractmethod
     def load(self, weights_dir: str, device: str) -> None:
-        """加载指定设备上的模型权重。"""
+        """Load model weights on the specified device."""
 
     @abstractmethod
     def predict(self, df: pd.DataFrame) -> pd.Series:
-        """由历史 OHLC 返回未来各时间戳的预测价格。"""
+        """Return predicted prices at future timestamps using historical OHLC."""

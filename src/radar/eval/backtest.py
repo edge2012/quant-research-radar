@@ -1,4 +1,4 @@
-"""按日开盘撮合，保留未成交仓位并使用收盘价计算净值。"""
+"""Match orders at each daily open, retain unfilled positions, and mark net asset value at the close."""
 
 import math
 
@@ -21,7 +21,7 @@ NAV_COLUMNS = [
 
 
 def market_data(data: pd.DataFrame, calendar: pd.DatetimeIndex) -> pd.DataFrame:
-    """计算开盘前可见的前 20 个交易日平均成交额。"""
+    """Compute the average traded amount over the previous 20 trading days as known before the open."""
     bars = data.set_index(["timestamp", "symbol"]).copy()
     amounts = bars["amount"].mask(bars["suspended"] & bars["amount"].isna(), 0)
     adv = amounts.unstack("symbol").reindex(calendar).shift().rolling(20).mean()
@@ -30,12 +30,12 @@ def market_data(data: pd.DataFrame, calendar: pd.DatetimeIndex) -> pd.DataFrame:
 
 
 def _lot_floor(shares: float) -> int:
-    """将正数股数向下取整至一手。"""
+    """Round a positive share count down to a whole lot."""
     return max(0, math.floor(shares / LOT) * LOT)
 
 
 def _order(timestamp, symbol, side, requested, cash, row, config) -> dict:
-    """按价格、交易限制、成交额及现金裁剪订单。"""
+    """Size an order within price, trading, traded amount, and cash constraints."""
     shares, reason = 0, None
     price = float("nan") if row is None else row.open
     if row is None or row.suspended or row.delisted or pd.isna(price):
@@ -67,7 +67,7 @@ def backtest(
     targets: dict[pd.Timestamp, list[str]],
     config: ExperimentConfig,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """以开盘等权目标撮合，次日执行由收盘信号确定的名单。"""
+    """Use closing signals to select symbols and match orders against equal-weight targets at the next open."""
     scheduled = {
         calendar[index + 1]: targets[day]
         for index, day in enumerate(calendar[:-1]) if day in targets

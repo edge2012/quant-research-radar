@@ -1,4 +1,4 @@
-"""验证完整评测、实验元数据和可重复生成的结果。"""
+"""Verify end-to-end evaluation, run metadata, and reproducible results."""
 
 import json
 import os
@@ -30,7 +30,7 @@ def test_mock_artifacts_and_replay(tmp_path):
     assert record["run_id"] == run_id
     assert all(len(record[key]) == 64 for key in ("weights_hash", "data_hash", "env_lock_hash"))
     assert (run_dir / "env.txt").read_text()
-    assert "不构成统计显著结论" in (run_dir / "report.md").read_text()
+    assert "does not support statistically significant conclusions" in (run_dir / "report.md").read_text()
     assert os.access(run_dir / "reproduce.sh", os.X_OK)
     next_dir = tmp_path / reproduce(run_dir / "run.json", catalog)
     for filename in ("predictions.parquet", "trades.parquet", "nav.parquet"):

@@ -1,4 +1,4 @@
-"""注册随项目提供的模型实现。"""
+"""Register the model implementations bundled with the project."""
 
 from . import kronos, mock
 from .registry import get, register

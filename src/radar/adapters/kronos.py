@@ -1,4 +1,4 @@
-"""使用本地 Kronos 源码和冻结权重预测日线收盘价。"""
+"""Predict daily close prices using local Kronos source and frozen weights."""
 
 import os
 import sys
@@ -17,29 +17,29 @@ MAX_CONTEXT = 512
 
 @register("kronos")
 class KronosAdapter(BaseAdapter):
-    """将交易日历史转换成 Kronos 的输入并返回收盘价路径。"""
+    """Convert trading-day history to Kronos inputs and return a close-price path."""
 
-    # Torch 的采样种子由进程共享，避免 Kronos 请求之间交错设种和采样。
+    # Torch shares its sampling seed across the process. Keep seeding and sampling together for each Kronos request.
     _sampling_lock = Lock()
 
     def __init__(self, *, horizon: int = 6, seed: int = 42, lookback: int = 128, sample_count: int = 1):
         super().__init__(horizon=horizon, seed=seed)
         if not 1 <= horizon <= MAX_CONTEXT:
-            raise ValueError(f"Kronos 的 horizon 必须在 1 到 {MAX_CONTEXT} 之间")
+            raise ValueError(f"Kronos horizon must be between 1 and {MAX_CONTEXT}")
         self.lookback = lookback
         self.sample_count = sample_count
 
     def load(self, weights_dir: str, device: str) -> None:
-        """从本地快照加载模型和分词器，仅在此处导入 Torch。"""
+        """Load the model and tokenizer from local snapshots, importing Torch only here."""
         project = Path(os.environ.get("RADAR_PROJECT_ROOT", Path(__file__).resolve().parents[3]))
         vendor = (project / "vendor/kronos").resolve()
         if not (vendor / "model/__init__.py").is_file():
-            raise FileNotFoundError(f"找不到 Kronos 源码 {vendor}，请先运行 bash scripts/macbook_setup.sh")
+            raise FileNotFoundError(f"Kronos source not found at {vendor}. Run bash scripts/macbook_setup.sh")
         model_path = Path(weights_dir) / "Kronos-small"
         tokenizer_path = Path(weights_dir) / "Kronos-Tokenizer-base"
         for snapshot in (model_path, tokenizer_path):
             if not all((snapshot / filename).is_file() for filename in ("config.json", "model.safetensors")):
-                raise FileNotFoundError(f"Kronos 本地快照不完整：{snapshot}，请运行 bash scripts/macbook_setup.sh")
+                raise FileNotFoundError(f"Incomplete local Kronos snapshot at {snapshot}. Run bash scripts/macbook_setup.sh")
 
         if str(vendor) not in sys.path:
             sys.path.insert(0, str(vendor))
@@ -65,11 +65,11 @@ class KronosAdapter(BaseAdapter):
             self._fallback_to_cpu(exc)
 
     def _fallback_to_cpu(self, error: RuntimeError) -> None:
-        """整个预测器切换到 CPU，后续调用沿用该设备。"""
+        """Move the entire predictor to CPU and keep using CPU for subsequent calls."""
         self._predictor = self._make_predictor("cpu")
         reason = str(error).splitlines()
         detail = reason[0] if reason else type(error).__name__
-        print(f"警告：Kronos MPS 运行失败，已切换到 CPU。{detail}", file=sys.stderr)
+        print(f"Warning: Kronos failed on MPS and switched to CPU. {detail}", file=sys.stderr)
 
     def _sample(self, context: pd.DataFrame, future: pd.DatetimeIndex) -> pd.Series:
         self._seed_sampling(self.seed)
@@ -84,15 +84,15 @@ class KronosAdapter(BaseAdapter):
         return prediction["close"].set_axis(future)
 
     def predict(self, df: pd.DataFrame) -> pd.Series:
-        """用最后 lookback 行预测未来工作日的收盘价。"""
+        """Predict future weekday close prices from the last lookback rows."""
         if not isinstance(df.index, pd.DatetimeIndex) or df.empty or df.index.hasnans:
-            raise ValueError("Kronos 需要非空且以有效时间戳索引的历史行情")
+            raise ValueError("Kronos requires nonempty market history indexed by valid timestamps")
         if not df.index.is_monotonic_increasing or not df.index.is_unique:
-            raise ValueError("Kronos 历史时间戳必须唯一且递增")
+            raise ValueError("Kronos history timestamps must be unique and increasing")
 
         columns = OHLC + [column for column in ("volume", "amount") if column in df]
         context = df.loc[:, columns].tail(self.lookback).copy()
-        # 上游在 volume 缺失时会覆盖 amount，显式补零保留已有的成交额。
+        # Fill missing volume with zero to keep upstream code from overwriting the existing amount.
         context["volume"] = context["volume"].fillna(0.0) if "volume" in context else 0.0
         if "amount" in context:
             context["amount"] = context["amount"].fillna(0.0)

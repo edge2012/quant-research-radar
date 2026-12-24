@@ -1,4 +1,4 @@
-"""以模型名称注册和查找 adapter。"""
+"""Register and look up adapters by model name."""
 
 from collections.abc import Callable
 
@@ -8,10 +8,10 @@ _adapters: dict[str, type[BaseAdapter]] = {}
 
 
 def register(name: str) -> Callable[[type[BaseAdapter]], type[BaseAdapter]]:
-    """注册 adapter 类并拒绝名称冲突。"""
+    """Register an adapter class and reject duplicate names."""
     def decorator(adapter: type[BaseAdapter]) -> type[BaseAdapter]:
         if name in _adapters:
-            raise ValueError(f"adapter 已注册：{name}")
+            raise ValueError(f"Adapter already registered: {name}")
         _adapters[name] = adapter
         return adapter
 
@@ -19,5 +19,5 @@ def register(name: str) -> Callable[[type[BaseAdapter]], type[BaseAdapter]]:
 
 
 def get(name: str) -> type[BaseAdapter]:
-    """返回指定模型名的 adapter 类。"""
+    """Return the adapter class for the requested model name."""
     return _adapters[name]

@@ -1,4 +1,4 @@
-"""使用可复现的对数价格随机游走演练全链路。"""
+"""Exercise the full pipeline with a reproducible log-price random walk."""
 
 import hashlib
 import json
@@ -13,16 +13,16 @@ from .registry import register
 
 @register("mock")
 class MockAdapter(BaseAdapter):
-    """由历史价格和固定种子生成路径，可加载拟合后的漂移与波动率。"""
+    """Generate paths from historical prices and a fixed seed, with support for loading fitted drift and volatility."""
 
     def load(self, weights_dir: str, device: str) -> None:
-        """读取本地微调权重，空路径使用固定的示例漂移与波动率。"""
+        """Load local fine-tuned weights or use fixed sample drift and volatility when no path is supplied."""
         self.parameters = None
         if weights_dir:
             self.parameters = json.loads((Path(weights_dir) / "mock.json").read_text())
 
     def predict(self, df: pd.DataFrame) -> pd.Series:
-        """只使用传入的历史收盘价生成未来工作日开盘路径。"""
+        """Generate a future weekday open-price path using only the supplied historical close prices."""
         close = df["close"].to_numpy(dtype="<f8")
         digest = hashlib.sha256(close.tobytes()).digest()
         rng = np.random.default_rng([self.seed, int.from_bytes(digest[:8], "little")])
@@ -35,11 +35,11 @@ class MockAdapter(BaseAdapter):
         return pd.Series(values, index=dates, name="open")
 
     def finetune(self, data: pd.DataFrame, min_volatility: float, destination: Path) -> dict:
-        """按标的拟合对数收益的公共漂移和波动率，保存可重新加载的权重。"""
+        """Fit shared drift and volatility from per-symbol log returns and save reloadable weights."""
         quotes = data.loc[data["close"].notna()]
         returns = np.log(quotes["close"]).groupby(quotes["symbol"]).diff().dropna()
         if returns.empty:
-            raise ValueError("微调数据至少需要一个标的的两个有效收盘价")
+            raise ValueError("Fine-tuning data must contain at least two valid close prices for one symbol")
         parameters = {
             "drift": float(returns.mean()),
             "volatility": max(float(returns.std(ddof=0)), min_volatility),

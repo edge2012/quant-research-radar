@@ -1,4 +1,4 @@
-"""用 SQLite 保存后台微调任务的状态。"""
+"""Store background fine-tuning job state in SQLite."""
 
 import logging
 import sqlite3
@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 class JobStatus(BaseModel):
-    """Agent 可轮询的任务信息，进度取 0 到 1。"""
+    """Job details agents can poll, with progress from 0 to 1."""
 
     status: str
     progress: float
@@ -25,11 +25,11 @@ class JobStatus(BaseModel):
 
 
 class JobQueueFull(RuntimeError):
-    """后台微调队列达到容量。"""
+    """The background fine-tuning queue has reached capacity."""
 
 
 class Jobs:
-    """在单服务进程内串行训练，持久化已完成状态。"""
+    """Train jobs serially in one service process and persist their final states."""
 
     def __init__(self, catalog: Catalog):
         self.catalog = catalog
@@ -38,13 +38,13 @@ class Jobs:
 
     @contextmanager
     def _connection(self):
-        """为每次状态操作提供独立事务和连接。"""
+        """Use a separate transaction and connection for each state operation."""
         with closing(sqlite3.connect(self.db, timeout=10)) as connection, connection:
             connection.row_factory = sqlite3.Row
             yield connection
 
     def _initialize(self) -> None:
-        """首次访问任务表时创建状态数据库。"""
+        """Create the state database on first access to the jobs table."""
         self.db.parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as db:
             db.execute("""
@@ -55,29 +55,29 @@ class Jobs:
             """)
 
     def recover(self) -> None:
-        """服务重启后标记上次进程遗留的未完成任务。"""
+        """Mark unfinished jobs from the previous process after a service restart."""
         if self.db.exists():
             self._initialize()
             with self._connection() as db:
                 db.execute("""
-                    UPDATE jobs SET status='failed', error='服务重启，任务已中断'
+                    UPDATE jobs SET status='failed', error='Job interrupted by service restart'
                     WHERE status IN ('queued', 'running')
                 """)
 
     def submit(self) -> str:
-        """在事务内检查队列容量并创建任务。"""
+        """Check queue capacity and create the job in one transaction."""
         self._initialize()
         job_id = uuid4().hex
         with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             pending = db.execute("SELECT count(*) FROM jobs WHERE status IN ('queued', 'running')").fetchone()[0]
             if pending >= 4:
-                raise JobQueueFull("微调队列已满")
+                raise JobQueueFull("The fine-tuning queue is full")
             db.execute("INSERT INTO jobs VALUES (?, 'queued', 0, NULL, NULL)", (job_id,))
         return job_id
 
     def get(self, job_id: str) -> JobStatus | None:
-        """查询指定任务的进度和结果。"""
+        """Get the progress and result of a job."""
         if not self.db.exists():
             return None
         with self._connection() as db:
@@ -87,7 +87,7 @@ class Jobs:
         return JobStatus.model_validate(dict(row)) if row is not None else None
 
     def _update(self, job_id: str, status: str, progress: float, run_id=None, error=None) -> None:
-        """提交一次完整的任务状态转换。"""
+        """Commit a complete job state transition."""
         with self._connection() as db:
             db.execute(
                 "UPDATE jobs SET status=?, progress=?, run_id=?, error=? WHERE id=?",
@@ -95,18 +95,18 @@ class Jobs:
             )
 
     def execute(self, job_id: str, request: FineTuneRequest) -> None:
-        """由 FastAPI 后台任务调用，记录成功结果或失败原因。"""
+        """Run as a FastAPI background task and record the result or error."""
         with self.lock:
             self._update(job_id, "running", 0.1)
 
             def progress(value: float) -> None:
-                """持久化当前训练阶段的进度。"""
+                """Persist progress for the current training phase."""
                 self._update(job_id, "running", value)
 
             try:
                 run_id = run_finetune(request, self.catalog, progress=progress)
             except Exception as exc:
-                logger.exception("微调任务失败 %s", job_id)
+                logger.exception("Fine-tuning job failed: %s", job_id)
                 current = self.get(job_id)
                 self._update(job_id, "failed", current.progress if current else 0, error=str(exc))
             else:

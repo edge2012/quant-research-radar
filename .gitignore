@@ -4,21 +4,24 @@ __pycache__/
 .venv/
 *.egg-info/
 .pytest_cache/
-# 数据与权重不入库
+# Keep data and weights out of version control
 data/raw/
 data/cache/
 weights/
 vendor/kronos/
 .hf_home/
-# 单次运行默认不提交；要发布用 git add -f results/<run_id>/
+# Ignore individual runs by default. Publish with git add -f results/<run_id>/
 results/*/
 !results/.gitkeep
 !results/README.md
-# 内部任务书/日志
+# Internal task briefs and logs
 TASK-*.md
 codex-*.log
-# 内部规则/流程（不进公开库）
+# Internal rules and workflows excluded from the public repository
 .internal/
 scan/
 # OS
 .DS_Store
+
+# 本地取数日志
+fetch.log

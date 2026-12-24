@@ -1,10 +1,10 @@
-"""计算不同方向的股票交易成本。"""
+"""Compute stock transaction costs by trade side."""
 
 from radar.config import CostSettings
 
 
 def trade_cost(amount: float, side: str, config: CostSettings | None = None) -> float:
-    """按成交额计算佣金、滑点与卖出印花税。"""
+    """Compute commission, slippage, and stamp tax on sells from the traded amount."""
     config = config or CostSettings()
     rate = config.commission_bp + config.slippage_bp
     if side == "sell":

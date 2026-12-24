@@ -1,67 +1,66 @@
 # quant-research-radar
 
-> 量化研究的雷达：扫描新论文、新模型、高热文章，**实测能用的才上榜**。
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-这个仓库只做一件事：把「量化模型层面的进展」扫一遍，用同一套口径实测，告诉你哪个真能用。
+> A quantitative research tracker that scans new papers, models, and widely read articles. Models earn a leaderboard entry through evaluation.
 
-- **不是**资源大全，**不是**论文推荐——上榜的模型都得跑过、测过、加了交易成本。
-- 评测是研究行为，**不构成投资建议**。
+This repository evaluates advances in quantitative models under a common protocol to identify which models are usable. Every listed model is run and evaluated with transaction costs. The evaluations are for research and do not constitute investment advice.
 
-## 为什么会有这个仓库
+## Why this repository exists
 
-论文报 RankIC，不报交易成本；demo 好看，实盘不一定。这里的判据只有一条：
+Papers often report RankIC without transaction costs, and demo performance may differ from live performance.
 
-> **加了成本、滚了 walk-forward 之后，还能不能赚钱。**
+> **Does the model still make money in walk-forward evaluation after transaction costs?**
 
-## 榜单
+## Leaderboard
 
-| 模型 | 版本 | 论文 | 数据集 | IC | RankIC | 净 Sharpe | 最大回撤 | 换手 | 结论 | 状态 |
+| Model | Version | Paper | Dataset | IC | RankIC | Net Sharpe | Maximum drawdown | Turnover | Finding | Status |
 |---|---|---|---|---|---|---|---|---|---|---|
-| [Kronos](https://github.com/shiyu-coder/Kronos) | small 24.7M | [arXiv](https://arxiv.org/abs/2508.02739) | 沪深300 日频 | 待测 | 待测 | 待测 | 待测 | 待测 | — | 待测 |
+| [Kronos](https://github.com/shiyu-coder/Kronos) | small 24.7M | [arXiv](https://arxiv.org/abs/2508.02739) | CSI 300 daily data | Pending | Pending | Pending | Pending | Pending | — | Pending |
 
-「结论」写人话，比如「论文报 +93% RankIC，加成本后净 Sharpe −0.3，不值得」。
+State the finding in plain language, for example, “The paper reports +93% RankIC. After costs, net Sharpe is −0.3, so the model is unsuitable.”
 
-## 收录标准
+## Inclusion criteria
 
-必须**同时**满足：
+Models must meet all of the following criteria.
 
-| 维度 | 判据 |
+| Dimension | Criteria |
 |---|---|
-| 任务 | 金融时序预测（输入历史价格，输出未来价格 / 收益 / 方向） |
-| 开放 | 有源码 + 有公开权重（只给 API 的不算） |
-| 许可 | MIT / Apache-2.0 / BSD / GPL（GPL 标研究轨） |
-| 本地 | 参数 ≤ 2B，48GB Apple Silicon 能跑推理或 LoRA 微调 |
-| 文献 | 有公开论文 / 技术报告（方法 + 数据 + 量化结果） |
-| 数据 | 评测集可获取，无明显 look-ahead |
-| 活跃度 | 近 90 天提交数（停更只标注，不排除） |
+| Task | Financial time-series forecasting from historical prices to future prices, returns, or direction |
+| Availability | Source code and public weights |
+| License | MIT, Apache-2.0, BSD, or GPL (research track for GPL) |
+| Local execution | ≤ 2B parameters and able to run inference or LoRA fine-tuning on Apple Silicon with 48 GB of memory |
+| Publication | Public paper or technical report covering the method, data, and quantitative results |
+| Data | Available evaluation dataset with no obvious look-ahead |
+| Activity | Commit count over the last 90 days. Inactivity is flagged and does not affect eligibility. |
 
-**明确排除**：无权重、仅闭源 API、需集群、纯营销无实现。
+Models without weights, closed API-only models, models that require a cluster, and marketing claims without implementations are excluded.
 
-## 评测方法
+## Evaluation methodology
 
-见 [METHODOLOGY.md](METHODOLOGY.md)。一句话：walk-forward + 交易成本 + 停牌/涨跌停约束 + 双基线对照。
+See [METHODOLOGY.md](METHODOLOGY.md) for the walk-forward protocol, transaction costs, suspension and price-limit constraints, and comparison against two baselines.
 
-## 候选维护
+## Candidate maintenance
 
-候选由内部流程筛选；只有**通过收录标准并完成评测**的模型，才会出现在榜单和 `registry/` 里。
+An internal process screens candidates. Models must meet the inclusion criteria and complete evaluation to appear on the leaderboard and in `registry/`.
 
-## 目录
+## Repository layout
 
-- `registry/` — 每个权重版本的准入记录与证据
-- `models/` — 模型 adapter（统一输入输出契约）
-- `eval/` — 切窗、撮合、成本、指标
-- `data/` — 数据快照与校验
-- `configs/` — 冻结的实验配置
-- `results/` — 按运行 ID 存预测、订单、净值、报告
-- `tests/` — 泄漏 / 退市 / 成交回归测试
+- `registry/` holds admission records and evidence for each weights version.
+- `models/` documents the shared input and output contract for model adapters.
+- `eval/` covers windows, order execution, costs, and metrics.
+- `data/` holds data snapshots and checksums.
+- `configs/` holds frozen experiment configurations.
+- `results/` holds predictions, orders, net asset values, and reports by run ID.
+- `tests/` covers leakage, delistings, and order execution regressions.
 
-## 免责
+## Disclaimer
 
-仅供研究与评测，不构成投资建议。数据再分发需另审授权。
+For research and evaluation only. The results do not constitute investment advice. Verify permissions separately before redistributing data.
 
-## 服务级
+## Running the service
 
-在项目根目录创建 Python 3.11 环境并安装核心依赖。
+Create a Python 3.11 environment in the project root and install the core dependencies.
 
 ```sh
 uv venv
@@ -70,7 +69,7 @@ uv pip install -e .
 radar serve
 ```
 
-服务默认监听 `127.0.0.1:8000`。另一个 Agent 可调用以下接口，接口定义见 `/docs`。
+The service listens on `127.0.0.1:8000` by default. Agents can call the following endpoints. The API definitions are available at `/docs`.
 
 ```sh
 curl http://127.0.0.1:8000/v1/models
@@ -79,26 +78,26 @@ curl -X POST http://127.0.0.1:8000/v1/predict \
   -d '{"model":"mock","version":"v1","symbols":["600000.SH","000001.SZ"],"timeframe":"1d","lookback":128,"horizon":6}'
 ```
 
-`GET /v1/health` 返回存活状态和登记的模型版本数。`POST /v1/predict` 返回 `run_id`、未来价格路径和输入摘要，并写入结果目录。Mock 默认使用固定种子的合成日线。通过 `RADAR_DATASET_PATH` 指定服务端行情快照，通过 `RADAR_PROJECT_ROOT` 和 `RADAR_RESULTS_DIR` 指定项目和产物目录。
+`GET /v1/health` reports service liveness and the number of registered model versions. `POST /v1/predict` returns a `run_id`, future price paths, and input hashes, and writes artifacts to the results directory. Mock uses fixed-seed synthetic daily bars by default. Set `RADAR_DATASET_PATH` to a server-side market data snapshot. Use `RADAR_PROJECT_ROOT` and `RADAR_RESULTS_DIR` to set the project and results directories.
 
-异步微调队列按每个结果目录一个服务进程部署。需要跨主机调用时，可用 `radar serve --host 0.0.0.0` 并通过受控网络提供访问。`radar scan` 检查本地注册表、已发布的微调版本和权重文件。
+Deploy one service process per results directory for the asynchronous fine-tuning queue. For access from another host, run `radar serve --host 0.0.0.0` and provide access through a controlled network. `radar scan` checks the local registry, published fine-tuned versions, and weight files.
 
-Kronos small 使用本地上游源码和冻结的模型、分词器快照。MacBook 安装、样例数据、评测及结果回传见 [MacBook 操作手册](docs/MACBOOK.md)。
+Kronos small uses local upstream source code and frozen model and tokenizer snapshots. See the [MacBook guide](docs/MACBOOK.md) for setup, sample data, evaluation, and result transfer.
 
-## 复现
+## Reproduction
 
 ```sh
 radar eval --config configs/mock.yaml
 ./results/<run_id>/reproduce.sh
 ```
 
-从项目根目录、在已激活环境中执行，并将 `<run_id>` 换成前一条命令返回的 ID。脚本读取同目录的 `run.json`，校验运行源码、数据和输入权重，再写入新的运行目录。复现时使用原来的源码和本地行情、权重文件，并按 `env.txt` 恢复依赖版本。清单记录 Git 提交、实际运行源码摘要、环境文件摘要、设备和耗时。含未提交改动的实验也需要保留对应源码。滚动评测使用冻结权重，训练与验证切窗保留各自可结算的样本边界。预测、订单、日净值均为 Parquet，`report.md` 汇总榜单、基线、压力情景和样本量。
+Run these commands from the project root in the activated environment. Replace `<run_id>` with the ID printed by the first command. The script reads `run.json` from the same directory, validates the source, data, and input weights, and writes a new run directory. Use the original source code, local market data, and weights, and restore dependency versions from `env.txt`. The manifest records the Git commit, the hash of the source used for the run, the environment file hash, the device, and timings. Keep a copy of the source for runs made with uncommitted changes. Walk-forward evaluation uses frozen weights, and training and validation keep samples whose labels settle within their respective windows. Predictions, orders, and daily net asset values are stored in Parquet. The `report.md` file summarizes the leaderboard, baselines, stress scenarios, and sample sizes.
 
-行情快照使用日频 Parquet，每行以 `symbol` 和 `timestamp` 唯一定位，包含未复权的 `open`、`high`、`low`、`close`。评测额外要求当日成交额 `amount` 和布尔字段 `in_universe`、`suspended`、`limit_up`、`limit_down`。成分和交易状态应按当日可知值记录。现金分红 `dividend` 和清偿额 `settlement` 使用每股金额，`delisted` 标明结算日。缺省分红按零处理，缺失退市清偿按零入账并计数。交易日历取请求标的行情日期并集，快照需覆盖目标市场交易日及退市事件。组合仅覆盖配置内的标的，样例 YAML 中列出的十只股票用于演练，Mock 每次选前三名。
+Market data snapshots use daily Parquet. Each row is uniquely identified by `symbol` and `timestamp` and contains unadjusted `open`, `high`, `low`, and `close` prices. Evaluation also requires daily traded value in `amount` and boolean fields `in_universe`, `suspended`, `limit_up`, and `limit_down`. Record membership and trading status as known on each date. Cash dividends (`dividend`) and delisting settlements (`settlement`) are per-share amounts. The `delisted` flag marks the settlement date. Omitted dividends default to zero. Missing delisting settlements are booked at zero and counted. The trading calendar is the union of market data dates for the requested symbols. The snapshot must cover the target market's trading dates and delisting events. The portfolio only covers configured symbols. The sample YAML uses ten stocks for a pipeline check, with Mock selecting the top three each time.
 
-## 微调
+## Fine-tuning
 
-准备本地日线 Parquet 和以下 YAML，再执行 `radar finetune --config finetune.yaml`。Mock 从按标的计算的历史对数收益拟合漂移和波动率。
+Prepare local daily market data in Parquet and the following YAML, then run `radar finetune --config finetune.yaml`. Mock fits drift and volatility from historical log returns computed per symbol.
 
 ```yaml
 model: mock
@@ -110,6 +109,6 @@ config:
   min_volatility: 0.0001
 ```
 
-HTTP 调用可向 `POST /v1/finetune` 发送相同字段的 JSON。数据路径由服务端解析，须位于 `RADAR_DATA_ROOT` 内，默认为项目的 `data/`。服务返回 `job_id`，可轮询 `GET /v1/jobs/{job_id}` 获取 `queued`、`running`、`succeeded` 或 `failed`，以及进度、运行 ID 和错误信息。服务重启后，未完成任务标记为失败，可重新提交。
+Send the same fields as JSON to `POST /v1/finetune` to use the HTTP API. The server resolves the data path, which must be under `RADAR_DATA_ROOT`. It defaults to the project's `data/` directory. The service returns a `job_id`. Poll `GET /v1/jobs/{job_id}` for the status (`queued`, `running`, `succeeded`, or `failed`), progress, run ID, and error details. A service restart marks unfinished jobs as failed. These jobs can be resubmitted.
 
-完成后，`results/<run_id>/` 保存七个标准文件和 `weights/mock.json`。微调结果记录训练样本数、参数和权重校验值。训练操作的预测、成交和净值表为空。新权重以 `mock@<run_id>` 出现在 `/v1/models` 中，可将该运行 ID 作为预测请求的 `version`。评测该版本时，测试起日须晚于训练数据末日。
+After completion, `results/<run_id>/` contains the seven standard files and `weights/mock.json`. Fine-tuning results record the training sample count, parameters, and weights checksum. The predictions, trades, and net asset value tables are empty for training runs. The new weights appear as `mock@<run_id>` in `/v1/models`. Use the run ID as the `version` in a prediction request. Any evaluation of that version must start testing after the last date in its training data.

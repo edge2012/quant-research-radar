@@ -1,4 +1,4 @@
-"""生成复现元数据并原子发布实验产物。"""
+"""Generate reproducibility metadata and publish run artifacts atomically."""
 
 import hashlib
 import json
@@ -18,48 +18,48 @@ from radar.catalog import Catalog
 
 
 def utc_now() -> str:
-    """以 UTC ISO 格式返回当前时间。"""
+    """Return the current UTC time in ISO format."""
     return datetime.now(UTC).isoformat()
 
 
 def _file_hash(path: Path) -> str:
-    """流式读取文件，控制大快照的内存开销。"""
+    """Stream file contents to limit memory use for large snapshots."""
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def fingerprint(path: Path) -> str:
-    """对单文件或有序的目录文件清单计算 SHA-256。"""
+    """Compute SHA-256 for a file or a sorted directory manifest."""
     if path.is_file():
         return _file_hash(path)
     if not path.is_dir():
-        raise FileNotFoundError(f"文件或目录不存在：{path}")
+        raise FileNotFoundError(f"File or directory does not exist: {path}")
     entries = [(p.relative_to(path).as_posix(), _file_hash(p))
                for p in sorted(path.rglob("*")) if p.is_file()]
     return _json_hash(entries)
 
 
 def _json_hash(value) -> str:
-    """用确定的 JSON 编码计算摘要。"""
+    """Compute a digest using deterministic JSON encoding."""
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
 def frame_hash(frame: pd.DataFrame) -> str:
-    """对合成输入的模式和各行内容计算校验值。"""
+    """Hash the schema and rows of a synthetic input."""
     digest = hashlib.sha256(str(list(zip(frame.columns, map(str, frame.dtypes)))).encode())
     digest.update(pd.util.hash_pandas_object(frame, index=False).to_numpy(dtype="<u8").tobytes())
     return digest.hexdigest()
 
 
 def _code_hash() -> str:
-    """检查当前实际运行的源码，包括尚未提交的改动。"""
+    """Hash the source in use, including uncommitted changes."""
     source = Path(__file__).resolve().parent
     return _json_hash([(p.relative_to(source).as_posix(), _file_hash(p))
                        for p in sorted(source.rglob("*.py"))])
 
 
 def _freeze() -> str:
-    """抓取当前解释器的已安装依赖列表。"""
+    """List the dependencies installed for the current interpreter."""
     commands = []
     if shutil.which("uv"):
         commands.append(["uv", "--no-cache", "pip", "freeze", "--python", sys.executable])
@@ -68,11 +68,11 @@ def _freeze() -> str:
         result = subprocess.run(command, capture_output=True, text=True, check=False)
         if result.returncode == 0:
             return result.stdout
-    raise RuntimeError("无法生成环境快照，请在服务环境中提供 uv 或 pip")
+    raise RuntimeError("Cannot capture the environment. Install uv or pip in the service environment.")
 
 
 class Run:
-    """管理运行标识、计时、输入摘要和结果目录。"""
+    """Manage the run ID, timings, input hashes, and results directory."""
 
     def __init__(self, catalog: Catalog, operation: str, config: dict):
         self.catalog = catalog
@@ -85,21 +85,21 @@ class Run:
         self.code_hash = _code_hash()
 
     def mark(self, phase: str, started: float) -> None:
-        """记录阶段耗时，单位为秒。"""
+        """Record elapsed time for a phase in seconds."""
         self.timings[phase] = perf_counter() - started
 
     def verify(self, expected: dict, **hashes: str) -> None:
-        """在重跑前校验源码、权重和数据。"""
+        """Verify the source, weights, and data before rerunning."""
         for name, value in {"code_hash": self.code_hash, **hashes}.items():
             if expected.get(name) != value:
-                raise ValueError(f"复现输入校验失败：{name}")
+                raise ValueError(f"Reproduction input check failed: {name}")
 
     def publish(
         self, *, predictions: pd.DataFrame, trades: pd.DataFrame, nav: pd.DataFrame,
         report: str, data_hash: str, weights_hash: str, extra: dict | None = None,
         checkpoint: Path | None = None,
     ) -> str:
-        """写齐七个标准文件后发布目录，微调另保存权重子目录。"""
+        """Publish the directory after writing all seven files, plus a weights subdirectory for fine-tuning."""
         start = perf_counter()
         env = _freeze()
         git = None

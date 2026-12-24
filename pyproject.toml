@@ -13,7 +13,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "httpx"]
-# 仅在 MacBook 模型环境安装。
+# Install only in the MacBook model environment.
 model = ["torch>=2", "huggingface-hub>=0.33.1,<1", "einops", "tqdm", "safetensors"]
 
 [project.scripts]
