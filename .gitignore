@@ -15,5 +15,8 @@ results/*/
 # 内部任务书/日志
 TASK-*.md
 codex-*.log
+# 内部规则/流程（不进公开库）
+.internal/
+scan/
 # OS
 .DS_Store

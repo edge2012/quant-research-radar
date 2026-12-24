@@ -41,9 +41,9 @@
 
 见 [METHODOLOGY.md](METHODOLOGY.md)。一句话：walk-forward + 交易成本 + 停牌/涨跌停约束 + 双基线对照。
 
-## 每周扫描
+## 候选维护
 
-见 [scan/](scan/)。每周扫 GitHub topics / arXiv / HuggingFace / Papers with Code，按收录标准过滤。
+候选由内部流程筛选；只有**通过收录标准并完成评测**的模型，才会出现在榜单和 `registry/` 里。
 
 ## 目录
 
@@ -51,7 +51,6 @@
 - `models/` — 模型 adapter（统一输入输出契约）
 - `eval/` — 切窗、撮合、成本、指标
 - `data/` — 数据快照与校验
-- `scan/` — 每周扫描
 - `configs/` — 冻结的实验配置
 - `results/` — 按运行 ID 存预测、订单、净值、报告
 - `tests/` — 泄漏 / 退市 / 成交回归测试
