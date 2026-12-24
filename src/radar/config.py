@@ -1,5 +1,6 @@
 """Shared configuration for evaluation and serving."""
 
+from datetime import date, datetime
 from pathlib import Path
 from typing import Literal, Self
 
@@ -66,11 +67,20 @@ class ExperimentConfig(PredictionRequest):
     device: str = "cpu"
     sample_count: int = Field(default=1, ge=1)
     seed: int = Field(default=42, ge=0)
+    test_start: str | None = None
     windows: WindowSettings = Field(default_factory=WindowSettings)
     costs: CostSettings = Field(default_factory=CostSettings)
     top_n: int = Field(default=30, ge=1)
     rebalance_every: int = Field(default=5, ge=1)
     initial_cash: float = Field(default=1_000_000, gt=0)
+
+    @field_validator("test_start", mode="before")
+    @classmethod
+    def _normalize_test_start(cls, value):
+        """Accept an unquoted YAML date for test_start."""
+        if isinstance(value, date) and not isinstance(value, datetime):
+            return value.isoformat()
+        return value
 
 
 class FineTuneSettings(Settings):

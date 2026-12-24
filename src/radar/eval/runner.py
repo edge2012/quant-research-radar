@@ -313,10 +313,15 @@ def run_evaluation(config: ExperimentConfig, catalog: Catalog, expected: dict | 
             )
         if len(windows) < len(all_windows):
             print(
-                f"Skipped {len(all_windows) - len(windows)} test windows starting on or before {bound.date()} "
-                "(to avoid data from the model's training period)",
+                f"Note: skipping {len(all_windows) - len(windows)} test windows not later than {bound.date()} "
+                "(prevents using data from the model's training period)",
                 file=sys.stderr,
             )
+    if config.test_start:
+        bound = pd.Timestamp(config.test_start).normalize()
+        windows = [window for window in windows if window.test[0] >= bound]
+        if not windows:
+            raise ValueError(f"No test window starts at or after test_start {bound.date()}")
     first_test = windows[0].test[0]
     start_index = calendar.get_loc(first_test)
     dates = {
