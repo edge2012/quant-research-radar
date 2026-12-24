@@ -9,6 +9,7 @@ data/raw/
 data/cache/
 weights/
 vendor/kronos/
+.hf_home/
 # 单次运行默认不提交；要发布用 git add -f results/<run_id>/
 results/*/
 !results/.gitkeep

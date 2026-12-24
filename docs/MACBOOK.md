@@ -23,6 +23,8 @@ cd quant-research-radar
 bash scripts/macbook_setup.sh
 ```
 
+> **隔离性**：安装只写项目内 `.venv/`、`vendor/kronos/`、`weights/`、`.hf_home/`（HF 缓存已限制在项目内），**不动系统 Python 和全局 site-packages**。不想留痕迹就删掉这几个目录；uv 的共享包缓存可用 `uv cache clean` 清。
+
 脚本在 `vendor/kronos/` 准备上游源码，运行 `uv sync --extra model` 安装依赖，并把公开模型与分词器的固定快照分别下载到 `weights/Kronos-small/` 和 `weights/Kronos-Tokenizer-base/`。每个快照含 `config.json` 和 `model.safetensors`。之后的评测从本地加载。脚本会检查默认行情文件并提示如何准备数据。
 
 ## 4. 准备数据

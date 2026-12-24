@@ -30,6 +30,9 @@ if [[ ! -f vendor/kronos/model/__init__.py ]]; then
 fi
 
 uv sync --extra model --python "$(command -v "$python")"
+
+# 把 HF 缓存限制在项目内，避免写 ~/.cache/huggingface
+export HF_HOME="${HF_HOME:-$PWD/.hf_home}"
 # huggingface-hub 1.x 已把 huggingface-cli 改名 hf，用 Python API 最稳（跨版本不变）
 .venv/bin/python - <<'PY'
 from huggingface_hub import snapshot_download
