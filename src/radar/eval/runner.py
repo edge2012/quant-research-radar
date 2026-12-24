@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -142,6 +143,12 @@ def _label(rows: pd.DataFrame, dates: pd.DatetimeIndex) -> float:
 
 def _evaluation_signals(data, calendar, dates, adapter, config):
     """逐日生成模型分数、标签和两条基线的目标名单。"""
+    if config.top_n >= len(config.symbols):
+        print(
+            f"警告：top_n={config.top_n} ≥ 标的数 {len(config.symbols)}，"
+            "model 与 momentum20 都会持有全部标的，两条策略将完全一致（信号无区分度）。",
+            file=sys.stderr,
+        )
     histories = _history_by_symbol(data, include_activity=config.model == "kronos")
     market = {symbol: rows.set_index("timestamp") for symbol, rows in data.groupby("symbol")}
     as_of = data.loc[data["in_universe"]].groupby("timestamp")["symbol"].agg(list)
