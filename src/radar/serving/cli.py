@@ -12,11 +12,12 @@ app = typer.Typer(no_args_is_help=True)
 
 
 def _execute(operation, *arguments):
-    """将常见配置错误转换为命令行错误。"""
+    """将常见配置错误转换为清晰的命令行错误。"""
     try:
         return operation(*arguments)
     except (ValueError, FileNotFoundError, ModelNotFound, ModelUnavailable) as exc:
-        raise typer.BadParameter(str(exc)) from exc
+        typer.echo(f"错误：{exc}", err=True)
+        raise typer.Exit(code=2) from exc
 
 
 @app.command()

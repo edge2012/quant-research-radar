@@ -51,6 +51,12 @@ def read_data(
             raise ValueError("合成行情需要指定标的")
         data = synthetic_data(symbols, seed)
     else:
+        path = Path(path)
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"数据文件不存在：{path}\n"
+                f"  导出真实行情到该路径，或先跑 scripts/make_sample_data.py 生成样例。"
+            )
         data = pd.read_parquet(path)
     required = {"timestamp", "symbol", *OHLC}
     if trading:
