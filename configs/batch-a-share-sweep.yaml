@@ -1,0 +1,10 @@
+universe: configs/universes/a_share.yaml
+model: kronos
+version: small
+as_of_list: [2026-02-02, 2026-03-02, 2026-04-01, 2026-05-04, 2026-06-01, 2026-07-01]
+horizon: 10
+lookback: 128
+history: 60
+sample_count: 50
+device: auto
+dataset_path: data/raw/a_share.parquet

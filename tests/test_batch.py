@@ -2,16 +2,19 @@
 
 import json
 import sys
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
 import pytest
+from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from radar import batch
 from radar.catalog import Catalog
+from radar.config import BatchConfig, read_config
 from radar.data import synthetic_data
 from radar.serving.cli import app
 
@@ -60,9 +63,10 @@ def test_batch_reports_and_replay(batch_inputs):
 
     scores = pd.read_csv(directory / "batch.csv")
     assert list(scores.columns) == [
-        "symbol", "name", "type", "mae", "flat_mae", "delta_mae_pct", "direction_hit_rate",
+        "date", "symbol", "name", "type", "mae", "flat_mae", "delta_mae_pct", "direction_hit_rate",
         "endpoint_model_pct", "endpoint_actual_pct", "endpoint_error_pp", "verdict", "beats_constant",
     ]
+    assert scores["date"].tolist() == ["2026-09-01"] * 2
     assert scores["symbol"].tolist() == ["AAA", "BBB"]
     assert scores["name"].tolist() == ["Alpha", "Beta"]
     assert scores["type"].tolist() == ["blue_chip", "tech"]
@@ -195,3 +199,147 @@ def test_batch_missing_dataset_is_a_cli_error(batch_inputs):
     result = CliRunner().invoke(app, ["batch", "--config", str(config)])
     assert result.exit_code == 2
     assert "Error: Market data file does not exist:" in result.output
+
+
+def _set_sweep_dates(config: Path, dates: list[str]) -> None:
+    config.write_text(
+        config.read_text(encoding="utf-8").replace("as_of: 2026-09-01", f"as_of_list: [{', '.join(dates)}]"),
+        encoding="utf-8",
+    )
+
+
+def _table_rows(report: str, heading: str) -> list[list[str]]:
+    table = report.split(f"## {heading}\n\n")[1].split("\n\n")[0]
+    return [[cell.strip() for cell in line.strip("|").split("|")] for line in table.splitlines()[2:]]
+
+
+def test_batch_sweep_reports(batch_inputs):
+    config, _ = batch_inputs
+    dates = ["2026-09-01", "2026-08-03"]
+    _set_sweep_dates(config, dates)
+
+    with (
+        patch.object(batch, "read_data", wraps=batch.read_data) as read,
+        patch.object(Catalog, "adapter", autospec=True, side_effect=Catalog.adapter) as load,
+    ):
+        directory = _run(config)
+        read.assert_called_once()
+        load.assert_called_once()
+
+    scores = pd.read_csv(directory / "batch.csv")
+    assert scores.columns[0] == "date"
+    assert list(zip(scores["date"], scores["symbol"])) == [(day, symbol) for day in dates for symbol in ("AAA", "BBB")]
+    report = (directory / "batch.md").read_text(encoding="utf-8")
+    per_date = _table_rows(report, "Per date")
+    assert [row[:2] for row in per_date] == [[day, "2"] for day in dates]
+    positive = 0
+    for row in per_date:
+        ranked = scores.loc[scores["date"] == row[0], ["endpoint_model_pct", "endpoint_actual_pct"]].rank()
+        ic = ranked["endpoint_model_pct"].corr(ranked["endpoint_actual_pct"])
+        assert float(row[2]) == pytest.approx(ic)
+        positive += int(ic > 0)
+    assert _table_rows(report, "Pooled")[0][3] == f"{positive}/{len(dates)}"
+    assert "| all | 4 |" in report
+    assert "| blue_chip | 2 |" in report
+    assert "| tech | 2 |" in report
+    assert "Only 2 dates produced a rank IC." in report
+    assert {chart.relative_to(directory).as_posix() for chart in directory.rglob("*.svg")} == {
+        f"charts/{day}/{symbol}.svg" for day in dates for symbol in ("AAA", "BBB")
+    }
+
+
+@pytest.mark.parametrize("ordering", ["positive", "negative", "mixed", "constant"])
+def test_batch_sweep_fixed_paths(batch_inputs, ordering):
+    config, data_path = batch_inputs
+    dates = ["2026-02-02", "2026-03-02", "2026-04-01", "2026-05-04", "2026-06-01", "2026-07-01"]
+    _set_sweep_dates(config, dates)
+    symbols = ["AAA", "BBB"]
+    returns = {"AAA": -0.125, "BBB": 0.125}
+    steps = np.arange(1, 11) / 10
+    data = synthetic_data(symbols, seed=42, start="2025-01-01")
+    for day in dates:
+        for symbol in symbols:
+            member = data["symbol"].eq(symbol)
+            data.loc[member & data["timestamp"].eq(day), "close"] = 32.0
+            future = data.loc[member & data["timestamp"].gt(day)].head(len(steps))
+            data.loc[future.index, "close"] = 32.0 * (1 + returns[symbol]) ** steps
+    data.to_parquet(data_path)
+
+    class FixedPathAdapter:
+        def predict(self, context):
+            symbol = context["symbol"].iat[-1]
+            anchor = context["close"].iat[-1]
+            predicted_return = returns[symbol]
+            if ordering == "constant":
+                predicted_return = 0
+            if ordering == "negative" or (ordering == "mixed" and context.index[-1] == pd.Timestamp(dates[-1])):
+                predicted_return = -predicted_return
+            return pd.Series(anchor * (1 + predicted_return) ** steps)
+
+    with patch.object(Catalog, "adapter", return_value=FixedPathAdapter()):
+        directory = _run(config)
+
+    report = (directory / "batch.md").read_text(encoding="utf-8")
+    per_date = _table_rows(report, "Per date")
+    pooled = _table_rows(report, "Pooled")[0]
+    if ordering == "constant":
+        assert all(row[2:4] == ["—", "—"] for row in per_date)
+        assert pooled == ["0", "—", "—", "—", "—", "—"]
+        assert "The sweep produced no usable ordering." in report
+        assert "Only 0 dates produced a rank IC." in report
+        for day in dates:
+            assert f"{day}: rank IC is undefined" in report
+    elif ordering == "positive":
+        assert all(row[2] == "+1.00" for row in per_date)
+        assert pooled[:5] == ["6", "+1.00", "0.00", "6/6", "0.031"]
+        assert "the ordering holds across dates at this sample size." in report
+    elif ordering == "negative":
+        assert pooled[:5] == ["6", "-1.00", "0.00", "0/6", "0.031"]
+        assert "the ordering is inverted across dates." in report
+    else:
+        assert pooled[:5] == ["6", "+0.67", "0.82", "5/6", "0.219"]
+        assert "the sign test does not separate it from chance" in report
+
+
+@pytest.mark.parametrize(
+    ("dates", "message"),
+    [
+        ({}, "exactly one"),
+        ({"as_of": "2026-09-01", "as_of_list": ["2026-08-03", "2026-09-01"]}, "exactly one"),
+        ({"as_of_list": ["2026-09-01"]}, "at least two"),
+        ({"as_of_list": [date(2026, 9, 1), "20260901"]}, "must be unique"),
+        ({"as_of_list": ["2026-02-30", "2026-09-01"]}, "day is out of range"),
+    ],
+)
+def test_batch_validates_date_modes(dates, message):
+    with pytest.raises(ValidationError, match=message):
+        BatchConfig(universe="universe.yaml", dataset_path="bars.parquet", **dates)
+
+
+def test_batch_sweep_warns_about_overlap(batch_inputs, capsys):
+    config, _ = batch_inputs
+    _set_sweep_dates(config, ["2026-08-27", "2026-09-01"])
+    catalog = Catalog()
+    run_id = batch.run_batch(BatchConfig.model_validate(read_config(config)), catalog)
+    assert (catalog.results / run_id / "batch.md").is_file()
+    assert capsys.readouterr().err == (
+        "Warning: 2026-08-27 and 2026-09-01 are 5 days apart while horizon=10. Overlapping label windows inflate "
+        "agreement between dates. Space the dates at least 20 calendar days apart.\n"
+    )
+
+
+def test_batch_sweep_records_skips_for_dates_without_scores(batch_inputs):
+    config, _ = batch_inputs
+    dates = ["2026-02-02", "2026-08-03", "2026-10-01"]
+    _set_sweep_dates(config, dates)
+
+    directory = _run(config)
+    scores = pd.read_csv(directory / "batch.csv")
+    assert scores["date"].tolist() == [dates[1]] * 2
+    report = (directory / "batch.md").read_text(encoding="utf-8")
+    assert [row[:2] for row in _table_rows(report, "Per date")] == [
+        ["2026-02-02", "0"], ["2026-08-03", "2"], ["2026-10-01", "0"],
+    ]
+    assert _table_rows(report, "Pooled")[0][0] == "1"
+    assert "- Skipped AAA on 2026-02-02: AAA has fewer than lookback=128 valid bars" in report
+    assert "- Skipped AAA on 2026-10-01: Fewer than 2 observed closes" in report

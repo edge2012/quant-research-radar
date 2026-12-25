@@ -99,12 +99,13 @@ class ForecastConfig(Settings):
 
 
 class BatchConfig(Settings):
-    """Forecast a named universe using a shared adapter and signal date."""
+    """Forecast a named universe on one or more signal dates using a shared adapter."""
 
     universe: str = Field(min_length=1)
     model: str = Field(default="kronos", pattern=r"^[a-zA-Z0-9_-]+$")
     version: str = Field(default="small", pattern=r"^[a-zA-Z0-9_.-]+$")
-    as_of: str
+    as_of: str | None = None
+    as_of_list: list[str] | None = None
     horizon: int = Field(default=10, ge=1)
     lookback: int = Field(default=128, ge=2)
     history: int = Field(default=60, ge=0)
@@ -112,10 +113,27 @@ class BatchConfig(Settings):
     device: str = "auto"
     dataset_path: str = Field(min_length=1)
 
-    @field_validator("as_of", mode="before")
+    @model_validator(mode="before")
     @classmethod
-    def _normalize_as_of(cls, value):
-        """Accept either a YAML date scalar or an ISO date string."""
+    def _validate_dates(cls, values):
+        """Require one date mode and normalize YAML dates before field validation."""
+        if not isinstance(values, dict):
+            return values
+        as_of = values.get("as_of")
+        dates = values.get("as_of_list")
+        if (as_of is None) == (dates is None):
+            raise ValueError("Give exactly one of as_of or as_of_list")
+        if dates is None:
+            return {**values, "as_of": cls._normalize_as_of(as_of)}
+        if not isinstance(dates, (list, tuple)) or len(dates) < 2:
+            raise ValueError("as_of_list needs at least two dates")
+        normalized = [cls._normalize_as_of(day) for day in dates]
+        if all(isinstance(day, str) for day in normalized) and len(set(normalized)) != len(normalized):
+            raise ValueError("as_of_list dates must be unique")
+        return {**values, "as_of_list": normalized}
+
+    @staticmethod
+    def _normalize_as_of(value):
         if isinstance(value, date) and not isinstance(value, datetime):
             return value.isoformat()
         if isinstance(value, str):

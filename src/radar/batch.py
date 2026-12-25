@@ -1,6 +1,8 @@
 """Score forecasts across a named market universe and compare price paths."""
 
-from math import atanh, erf, sqrt
+import sys
+from datetime import date
+from math import atanh, comb, erf, sqrt
 from time import perf_counter
 
 import numpy as np
@@ -23,8 +25,22 @@ from radar.forecast import (
 from radar.forecast_chart import render_svg
 
 CSV_COLUMNS = [
-    "symbol", "name", "type", "mae", "flat_mae", "delta_mae_pct", "direction_hit_rate",
+    "date", "symbol", "name", "type", "mae", "flat_mae", "delta_mae_pct", "direction_hit_rate",
     "endpoint_model_pct", "endpoint_actual_pct", "endpoint_error_pp", "verdict", "beats_constant",
+]
+
+METRIC_NOTES = [
+    "- MAE averages absolute errors in price units over steps with an observed close. "
+    "ΔMAE is the model MAE minus flat MAE, divided by flat MAE and expressed as a percent. "
+    "It is unavailable when flat MAE is zero.",
+    "- ΔMAE vs constant uses the constant-drift MAE in place of the flat MAE. "
+    "It is unavailable when the constant-drift MAE is zero.",
+    "- Direction hit rate uses steps with both daily moves available. The first move starts at the reference close.",
+    "- Endpoint returns are cumulative from the reference close through the final forecast step. "
+    "Endpoint error is model return minus actual return in percentage points. Missing final closes leave "
+    "actual endpoint results unavailable.",
+    "- Aggregates use scored symbols and omit unavailable values from medians. "
+    "Dashes in the report and empty CSV fields indicate unavailable values.",
 ]
 
 
@@ -119,14 +135,29 @@ def _table_label(value: str) -> str:
     return " ".join(value.splitlines()).replace("|", r"\|")
 
 
+def _win_count(wins: int, count: int) -> str:
+    return f"{wins} ({wins / count:.0%})" if count else "—"
+
+
 def _aggregate(group: str, scores: pd.DataFrame) -> str:
     count = len(scores)
-    wins = _wins(scores)
-    win_count = f"{wins} ({wins / count:.0%})" if count else "—"
+    win_count = _win_count(_wins(scores), count)
     delta = _format(scores["delta_mae_pct"].median(), "%", 1)
     direction = _format(scores["direction_hit_rate"].median(), "%", 1)
     error = _format(scores["endpoint_error_pp"].abs().median(), " pp", 1)
     return f"| {_table_label(group)} | {count} | {win_count} | {delta} | {direction} | {error} |"
+
+
+def _aggregate_table(universe: Universe, scores: pd.DataFrame) -> list[str]:
+    groups = dict.fromkeys(member.type for member in universe.symbols)
+    return [
+        "## Aggregates",
+        "",
+        r"| Group | n | Beats flat | Median ΔMAE | Median direction hit | Median \|endpoint error\| |",
+        "|---|---:|---:|---:|---:|---:|",
+        _aggregate("all", scores),
+        *(_aggregate(group, scores.loc[scores["type"] == group]) for group in groups),
+    ]
 
 
 def _ordering_reading(ic: float, count: int, p: float) -> str:
@@ -176,7 +207,6 @@ def _markdown(
             f"{_format(row.direction_hit_rate, '%', 1)} | {_format(row.endpoint_model_pct, '%')} | "
             f"{_format(row.endpoint_actual_pct, '%')} | {_format(row.endpoint_error_pp, ' pp')} | {row.verdict} |"
         )
-    groups = dict.fromkeys(member.type for member in universe.symbols)
     lines.extend([
         "",
         "## Cross-section",
@@ -186,12 +216,7 @@ def _markdown(
         f"| {ic_text} | {p_text} | {predicted_text} | {actual_text} | {bias_text} | {constant_wins} | "
         f"{_format(constant_delta, '%', 1)} |",
         "",
-        "## Aggregates",
-        "",
-        r"| Group | n | Beats flat | Median ΔMAE | Median direction hit | Median \|endpoint error\| |",
-        "|---|---:|---:|---:|---:|---:|",
-        _aggregate("all", scores),
-        *(_aggregate(group, scores.loc[scores["type"] == group]) for group in groups),
+        *_aggregate_table(universe, scores),
         "",
         "## Verdict",
         "",
@@ -208,19 +233,124 @@ def _markdown(
         "## Notes",
         "",
         *(f"- Skipped {symbol}: {reason}" for symbol, reason in skipped.items()),
-        "- MAE averages absolute errors in price units over steps with an observed close. "
-        "ΔMAE is the model MAE minus flat MAE, divided by flat MAE and expressed as a percent. "
-        "It is unavailable when flat MAE is zero.",
-        "- ΔMAE vs constant uses the constant-drift MAE in place of the flat MAE. "
-        "It is unavailable when the constant-drift MAE is zero.",
-        "- Direction hit rate uses steps with both daily moves available. The first move starts at the reference close.",
-        "- Endpoint returns are cumulative from the reference close through the final forecast step. "
-        "Endpoint error is model return minus actual return in percentage points. Missing final closes leave "
-        "actual endpoint results unavailable.",
-        "- Aggregates use scored symbols and omit unavailable values from medians. "
-        "Dashes in the report and empty CSV fields indicate unavailable values.",
+        *METRIC_NOTES,
     ])
     return "\n".join(lines) + "\n"
+
+
+def _sign_test(positive: int, count: int) -> float:
+    if count == 0:
+        return float("nan")
+    tail = max(positive, count - positive)
+    return min(1.0, 2 * sum(comb(count, i) for i in range(tail, count + 1)) / 2**count)
+
+
+def _sweep_ordering_reading(count: int, positive: int, p: float, mean: float) -> str:
+    if count < 3:
+        return f"Only {count} dates produced a rank IC. Repeat the sweep with at least three dates before reading a result."
+    if p < 0.05 and mean > 0:
+        return (
+            f"Rank IC is positive on {positive}/{count} dates (sign test p={p:.3f}, mean IC {mean:+.2f}): "
+            "the ordering holds across dates at this sample size."
+        )
+    if p < 0.05 and mean < 0:
+        return (
+            f"Rank IC is negative on {count - positive}/{count} dates (sign test p={p:.3f}, mean IC {mean:+.2f}): "
+            "the ordering is inverted across dates."
+        )
+    return (
+        f"Rank IC is positive on {positive}/{count} dates but the sign test does not separate it from chance "
+        f"(p={p:.3f}, mean IC {mean:+.2f})."
+    )
+
+
+def _sweep_markdown(
+    config: BatchConfig, universe: Universe, model: str, scores: pd.DataFrame,
+    scores_by_date: dict[str, pd.DataFrame], skips_by_date: dict[str, dict[str, str]],
+) -> str:
+    lines = [
+        f"# Batch forecast · {universe.market} · {len(universe.symbols)} symbols",
+        "",
+        f"Model **{model}** · **{len(scores_by_date)} signal dates** · "
+        f"Horizon **{config.horizon} trading days** · **{config.sample_count}** samples",
+        "",
+        "## Per date",
+        "",
+        "| Date | n | Rank IC | p | Median predicted | Median actual | Level bias | Beats flat | Beats constant |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    daily_rows = []
+    for day, day_scores in scores_by_date.items():
+        ic, _, p = _rank_ic(day_scores)
+        predicted = day_scores["endpoint_model_pct"].median()
+        actual = day_scores["endpoint_actual_pct"].median()
+        bias = predicted - actual
+        count = len(day_scores)
+        flat_wins = _wins(day_scores)
+        constant_wins = int(day_scores["beats_constant"].eq("true").sum())
+        lines.append(
+            f"| {day} | {count} | {_format(ic, signed=True)} | {_format(p)} | "
+            f"{_format(predicted, '%', 1, signed=True)} | {_format(actual, '%', 1, signed=True)} | "
+            f"{_format(bias, ' pp', 1, signed=True)} | "
+            f"{_win_count(flat_wins, count)} | {_win_count(constant_wins, count)} |"
+        )
+        daily_rows.append({
+            "date": day, "ic": ic, "bias": bias,
+            "flat_share": 100 * flat_wins / count if count else np.nan,
+            "constant_share": 100 * constant_wins / count if count else np.nan,
+        })
+
+    daily = pd.DataFrame(daily_rows)
+    ranked = daily.dropna(subset=["ic"])
+    count = len(ranked)
+    positive = int(ranked["ic"].gt(0).sum())
+    mean = ranked["ic"].mean()
+    sign_p = _sign_test(positive, count)
+    positive_dates = f"{positive}/{count}" if count else "—"
+    lines.extend([
+        "",
+        "## Pooled",
+        "",
+        "| Dates | Mean IC | SD IC | Positive dates | Sign-test p | Median level bias |",
+        "|---:|---:|---:|---:|---:|---:|",
+        f"| {count} | {_format(mean, signed=True)} | {_format(ranked['ic'].std())} | "
+        f"{positive_dates} | {_format(sign_p, digits=3)} | "
+        f"{_format(ranked['bias'].median(), ' pp', 1, signed=True)} |",
+    ])
+    if not ranked["ic"].ne(0).any():
+        lines.extend(["", "The sweep produced no usable ordering."])
+    lines.extend([
+        "",
+        "## Verdict",
+        "",
+        f"- {_sweep_ordering_reading(count, positive, sign_p, mean)}",
+        f"- Level: the median daily level bias was {_format(daily['bias'].median(), ' pp', 1, signed=True)}.",
+        f"- Against baselines: across dates, a mean {_format(daily['flat_share'].mean(), '%', 1)} of symbols "
+        f"beat the flat baseline and {_format(daily['constant_share'].mean(), '%', 1)} beat a constant drift "
+        "at the same daily median.",
+        "",
+        *_aggregate_table(universe, scores),
+        "",
+        "## Notes",
+        "",
+        *(f"- {day}: rank IC is undefined and the date is excluded from the pooled statistics."
+          for day in daily.loc[daily["ic"].isna(), "date"]),
+        *(f"- Skipped {symbol} on {day}: {reason}"
+          for day, skipped in skips_by_date.items() for symbol, reason in skipped.items()),
+        *METRIC_NOTES,
+    ])
+    return "\n".join(lines) + "\n"
+
+
+def _warn_overlaps(dates: list[str], horizon: int) -> None:
+    for first, second in zip(dates, dates[1:]):
+        gap = abs((date.fromisoformat(second) - date.fromisoformat(first)).days)
+        if gap < 20:
+            print(
+                f"Warning: {first} and {second} are {gap} days apart while horizon={horizon}. Overlapping label "
+                f"windows inflate agreement between dates. Space the dates at least {horizon * 2} calendar days apart.",
+                file=sys.stderr,
+            )
 
 
 def run_batch(config: BatchConfig, catalog: Catalog, expected: dict | None = None) -> str:
@@ -231,8 +361,11 @@ def run_batch(config: BatchConfig, catalog: Catalog, expected: dict | None = Non
     universe_path = catalog.path(config.universe)
     path = catalog.path(config.dataset_path)
     weights = catalog.path(entry.weights_path) if entry.weights_path else None
-    run = Run(catalog, "batch", config.model_dump(mode="json"))
+    run = Run(catalog, "batch", config.model_dump(mode="json", exclude_none=True))
     warn_single_sample(config)
+    sweep = config.as_of_list is not None
+    dates = config.as_of_list if sweep else [config.as_of]
+    _warn_overlaps(dates, config.horizon)
     run.config.update(
         universe=catalog.recorded_path(universe_path), dataset_path=catalog.recorded_path(path), version=entry.version,
     )
@@ -267,39 +400,53 @@ def run_batch(config: BatchConfig, catalog: Catalog, expected: dict | None = Non
     run.mark("adapter_load", started)
 
     started = perf_counter()
-    as_of = pd.Timestamp(config.as_of)
-    forecast_settings = {key: value for key, value in run.config.items() if key != "universe"}
+    forecast_settings = {key: value for key, value in run.config.items() if key not in {"universe", "as_of", "as_of_list"}}
+    bars_by_symbol = {symbol: bars for symbol, bars in data.groupby("symbol", sort=False)}
     files = {}
-    skipped = {}
-    rows = []
-    actual_paths = []
-    for member in universe.symbols:
-        symbol = member.symbol
-        bars = data.loc[data["symbol"] == symbol]
-        after_signal = bars.loc[bars.index > as_of, "close"]
-        if bars.empty:
-            skipped[symbol] = "No bars in the dataset."
-            continue
-        if after_signal.count() < 2:
-            skipped[symbol] = f"Fewer than 2 observed closes after {config.as_of}."
-            continue
-        if not after_signal.head(config.horizon).count():
-            skipped[symbol] = "No observed closes within the forecast horizon."
-            continue
-        try:
-            forecast = forecast_symbol(ForecastConfig(symbol=symbol, **forecast_settings), bars, adapter)
-        except InsufficientHistory as exc:
-            skipped[symbol] = str(exc) + "."
-            continue
-        rows.append(_score(member, forecast))
-        actual_paths.append(forecast.future["Actual"].to_numpy())
-        files[f"charts/{symbol}.svg"] = render_svg(
-            symbol, as_of, forecast.chart_history, forecast.future,
-            subtitle=f"{model} · {config.sample_count} samples",
-        )
-    scores = pd.DataFrame(rows, columns=[*CSV_COLUMNS, "reference_close"])
-    _compare_constant(scores, actual_paths, config.horizon)
+    scores_by_date = {}
+    skips_by_date = {}
+    for day in dates:
+        as_of = pd.Timestamp(day)
+        chart_dir = f"charts/{day}" if sweep else "charts"
+        skipped = {}
+        rows = []
+        actual_paths = []
+        for member in universe.symbols:
+            symbol = member.symbol
+            bars = bars_by_symbol.get(symbol)
+            if bars is None:
+                skipped[symbol] = "No bars in the dataset."
+                continue
+            after_signal = bars.loc[bars.index > as_of, "close"]
+            if after_signal.count() < 2:
+                skipped[symbol] = f"Fewer than 2 observed closes after {day}."
+                continue
+            if not after_signal.head(config.horizon).count():
+                skipped[symbol] = "No observed closes within the forecast horizon."
+                continue
+            try:
+                forecast = forecast_symbol(ForecastConfig(symbol=symbol, as_of=day, **forecast_settings), bars, adapter)
+            except InsufficientHistory as exc:
+                skipped[symbol] = str(exc) + "."
+                continue
+            rows.append({"date": day, **_score(member, forecast)})
+            actual_paths.append(forecast.future["Actual"].to_numpy())
+            files[f"{chart_dir}/{symbol}.svg"] = render_svg(
+                symbol, as_of, forecast.chart_history, forecast.future,
+                subtitle=f"{model} · {config.sample_count} samples",
+            )
+        scores = pd.DataFrame(rows, columns=[*CSV_COLUMNS, "reference_close"])
+        _compare_constant(scores, actual_paths, config.horizon)
+        scores_by_date[day] = scores
+        skips_by_date[day] = skipped
+
+    if sweep:
+        scored_dates = [frame for frame in scores_by_date.values() if not frame.empty]
+        if scored_dates:
+            scores = pd.concat(scored_dates, ignore_index=True)
+        files["batch.md"] = _sweep_markdown(config, universe, model, scores, scores_by_date, skips_by_date)
+    else:
+        files["batch.md"] = _markdown(config, universe, model, scores, skipped)
     files["batch.csv"] = scores.to_csv(index=False, columns=CSV_COLUMNS)
-    files["batch.md"] = _markdown(config, universe, model, scores, skipped)
     run.mark("comparison", started)
     return run.publish_files(files, **hashes, extra=metadata)
