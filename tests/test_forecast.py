@@ -68,6 +68,11 @@ def test_forecast_svg_is_parseable_with_missing_actual_and_constant_prices():
     assert svg.attrib["viewBox"] == "0 0 900 460"
     ns = {"svg": "http://www.w3.org/2000/svg"}
     assert svg.findtext("svg:title", namespaces=ns) == "Stock & Co close-price forecast"
+    subtitled = ET.fromstring(
+        render_svg("Stock & Co", as_of, history, future, subtitle="kronos@small · 50 samples")
+    )
+    rendered = ET.tostring(subtitled, encoding="unicode")
+    assert "kronos@small · 50 samples" in rendered
     assert svg.find('.//svg:line[@stroke-dasharray="5 5"]', ns) is not None
     paths = {path.attrib["stroke"]: path.attrib for path in svg.findall(".//svg:path", ns)}
     assert paths["#2563eb"]["stroke-dasharray"] == "8 5"

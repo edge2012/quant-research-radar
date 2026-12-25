@@ -13,7 +13,9 @@ STYLES = {
 }
 
 
-def render_svg(symbol: str, as_of: pd.Timestamp, history: pd.Series, future: pd.DataFrame) -> str:
+def render_svg(
+    symbol: str, as_of: pd.Timestamp, history: pd.Series, future: pd.DataFrame, subtitle: str = "",
+) -> str:
     """Use equal spacing per forecast step and leave gaps where closes are missing."""
     width, height = 900, 460
     left, right, top, bottom = 94, 864, 100, 363
@@ -40,10 +42,17 @@ def render_svg(symbol: str, as_of: pd.Timestamp, history: pd.Series, future: pd.
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
         f'viewBox="0 0 {width} {height}" role="img" aria-labelledby="title description">',
         f'<title id="title">{escape(symbol)} close-price forecast</title>',
-        '<desc id="description">Historical and forecast closes, observed closes, and a flat random walk baseline.</desc>',
+        '<desc id="description">Historical and forecast closes, observed closes, and a flat random walk baseline.'
+        + (f' Model: {escape(subtitle)}.' if subtitle else '')
+        + '</desc>',
         '<rect width="100%" height="100%" fill="#fff"/>',
         '<g font-family="system-ui, sans-serif" font-size="12" fill="#374151">',
-        label(f"{symbol} close-price forecast", left, 32, 'font-size="22" font-weight="600" fill="#111827"'),
+        '<text x="{0}" y="32" font-size="22" font-weight="600" fill="#111827">{1}{2}</text>'.format(
+            left,
+            escape(f"{symbol} close-price forecast"),
+            f'<tspan font-size="13" font-weight="400" fill="#6b7280">{escape(" · " + subtitle)}</tspan>'
+            if subtitle else "",
+        ),
     ]
     for index in range(6):
         close = low + index * (high - low) / 5

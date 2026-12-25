@@ -185,7 +185,11 @@ def run_forecast(config: ForecastConfig, catalog: Catalog, expected: dict | None
     }, index=days)
     files = {
         "forecast.md": _markdown(config, f"{entry.name}@{entry.version}", reference_close, reference_date, future),
-        "forecast.svg": render_svg(config.symbol, as_of, chart_history, future),
+        "forecast.svg": render_svg(
+            config.symbol, as_of, chart_history, future,
+            subtitle=f"{entry.name}@{entry.version} · {config.sample_count} "
+            f"sample{'s' if config.sample_count != 1 else ''}",
+        ),
     }
     run.mark("comparison", started)
     return run.publish_files(files, extra={"model_entry": entry.model_dump(), "seed": FORECAST_SEED}, **hashes)
