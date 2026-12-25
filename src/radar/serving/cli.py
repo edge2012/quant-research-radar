@@ -10,6 +10,7 @@ from radar.catalog import Catalog, ModelNotFound, ModelUnavailable
 from radar.config import BatchConfig, ExperimentConfig, FineTuneRequest, ForecastConfig, read_config
 from radar.eval.runner import reproduce, run_evaluation, run_finetune, run_prediction
 from radar.forecast import run_forecast
+from radar.panel import scorecard
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -51,6 +52,22 @@ def batch(config: Path = typer.Option(..., exists=True, dir_okay=False)) -> None
     """Score a named universe and write one table with aggregate verdicts."""
     settings = _execute(lambda: BatchConfig.model_validate(read_config(config)))
     typer.echo(_execute(run_batch, settings, Catalog()))
+
+
+@app.command()
+def panel(
+    inputs: list[Path] = typer.Option(..., help="CSV files labelled a-share, hk, us and crypto."),
+    remaining: list[Path] = typer.Argument(None),
+    out: Path | None = typer.Option(None, dir_okay=False),
+) -> None:
+    """Print the four-market panel scorecard with month-clustered uncertainty."""
+    paths = [*inputs, *(remaining or [])]
+    report = _execute(scorecard, paths)
+    if out is not None:
+        if any(out.resolve() == path.resolve() for path in paths):
+            raise typer.BadParameter("Output would overwrite an input CSV")
+        _execute(out.write_text, report, "utf-8")
+    typer.echo(report, nl=False)
 
 
 @app.command()

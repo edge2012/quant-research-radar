@@ -1,4 +1,7 @@
 """Pair-level forecast comparisons. Only scalar scores leave the batch."""
+import re
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
@@ -52,6 +55,14 @@ def pair_scores(history: pd.Series, prediction: pd.DataFrame, actual: pd.DataFra
     ], strict=True))
 
 
+def _monthly_se(gain: pd.Series, dates: pd.Series) -> float:
+    """Cluster jointly across all pairs sharing a signal year-month."""
+    months = dates.loc[gain.index].astype(str).str[:7]
+    totals = (gain - gain.mean()).groupby(months).sum()
+    n = len(totals)
+    return np.linalg.norm(totals) * np.sqrt(n / (n - 1)) / len(gain) if n > 1 else np.nan
+
+
 def panel_report(scores: pd.DataFrame) -> str:
     """Summarise one market or the concatenated batch CSVs, weighting each pair equally."""
     def fmt(x):
@@ -62,10 +73,7 @@ def panel_report(scores: pd.DataFrame) -> str:
 
     def comparison(gain):
         gain = gain.dropna()
-        months = s.loc[gain.index, "date"].astype(str).str[:7]
-        totals = (gain - gain.mean()).groupby(months).sum()
-        n = len(totals)
-        se = np.linalg.norm(totals) * np.sqrt(n / (n - 1)) / len(gain) if n > 1 else np.nan
+        se = _monthly_se(gain, s.date)
         m = gain.mean()
         return (f"Paired n={len(gain)}, mean gain {fmt(m)}, positive share {fmt((gain > 0).mean())}, "
                 f"monthly cluster SE {fmt(se)}, t {fmt(m / se if se > 0 else np.nan)}, "
@@ -90,3 +98,102 @@ def panel_report(scores: pd.DataFrame) -> str:
         f"trailing {fmt(s.rv_trailing_abs_pp.mean())}.", "",
         comparison(s.rv_trailing_abs_pp - s.rv_abs_pp), "",
     ])
+
+
+# Registered F (2 SE) for endpoint gain, matched path gain and volatility gain.
+_FLOORS = {
+    "A shares": (0.55980, 0.08284, 0.14980),
+    "Hong Kong": (0.98808, 0.13615, 0.19501),
+    "United States": (0.64127, 0.20350, 0.37123),
+    "Crypto": (1.16896, 0.16515, 0.48017),
+    "Pooled": (0.43625, 0.05907, 0.09723),
+}
+_MARKETS = {
+    "A shares": r"a[-_ ]?shares?|csi300|a",
+    "Hong Kong": r"hk|hong[-_ ]?kong",
+    "United States": r"us|united[-_ ]?states",
+    "Crypto": r"crypto",
+}
+_DIMENSIONS = [
+    ("Endpoint (10-day return)", "no change", "endpoint_abs_pp", "endpoint_flat_abs_pp"),
+    ("Path (rank correlation over the 10 steps)", "constant drift", "path_rank", "path_drift_rank"),
+    ("Volatility (realised)", "trailing 20-session", "rv_abs_pp", "rv_trailing_abs_pp"),
+]
+
+
+def _read_market(path: Path) -> pd.DataFrame:
+    frame = pd.read_csv(path, dtype=str, keep_default_na=False)
+    metrics = [key for _, _, model, baseline in _DIMENSIONS for key in (model, baseline)]
+    missing = {"date", "symbol", *metrics} - set(frame)
+    if missing:
+        raise ValueError(f"missing columns {', '.join(sorted(missing))}")
+    if frame.empty or frame.symbol.str.strip().eq("").any() or frame.date.eq("").any():
+        raise ValueError("expected nonempty date and symbol keys")
+    frame["date"] = pd.to_datetime(frame.date, format="%Y-%m-%d", errors="raise")
+    if frame.date.isna().any() or frame.duplicated(["date", "symbol"]).any():
+        raise ValueError("invalid or duplicate date and symbol keys")
+    for key in metrics:
+        values = pd.to_numeric(frame[key], errors="coerce")
+        valid = np.isfinite(values)
+        if key.endswith("_rank"):
+            valid &= values.abs() <= 1 + 1e-12
+            # A flat drift path has no ranks. Keep its endpoint and RV scores.
+            if key == "path_drift_rank" and "endpoint_drift_pct" in frame:
+                valid |= frame[key].eq("") & pd.to_numeric(frame.endpoint_drift_pct, errors="coerce").eq(0)
+        else:
+            valid &= values >= 0
+        if not valid.all() or values.isna().all():
+            raise ValueError(f"invalid or missing {key}")
+        frame[key] = values
+    return frame[["date", *metrics]]
+
+
+def _cell(frame: pd.DataFrame, model: str, baseline: str, floor: float) -> str:
+    paired = frame.dropna(subset=[baseline])
+    rank = model == "path_rank"
+    gain = paired[model] - paired[baseline] if rank else paired[baseline] - paired[model]
+    mean = gain.mean()
+    se = _monthly_se(gain, paired.date)
+    verdict = "inside floor"
+    if mean >= floor:
+        verdict = "clears floor"
+    elif mean <= -floor:
+        verdict = "worse than baseline"
+    stat = "RankIC" if rank else "MAE (pp)"
+    uncertainty = f"{se:.5f}" if np.isfinite(se) else "unavailable (one month)"
+    return (f"{stat} {paired[model].mean():.5f}, gain {mean:+.5f}, "
+            f"monthly cluster SE {uncertainty}, {verdict}")
+
+
+def scorecard(inputs: list[Path]) -> str:
+    """Compare matched pairs using the fixed registration floors in market order."""
+    sources = {}
+    frames = {}
+    for path in inputs:
+        matches = [name for name, pattern in _MARKETS.items()
+                   if re.search(rf"(?<![a-z0-9])(?:{pattern})(?![a-z0-9])", path.stem.lower())]
+        if len(matches) != 1:
+            raise ValueError(f"{path}: expected one market label (a-share, hk, us, crypto)")
+        market = matches[0]
+        if market in frames:
+            raise ValueError(f"Duplicate {market} inputs {sources[market]} and {path}")
+        sources[market] = path
+        try:
+            frames[market] = _read_market(path)
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"{path}: {exc}") from exc
+
+    missing = [name for name in _MARKETS if name not in frames]
+    if missing:
+        raise ValueError(f"Missing market input for {', '.join(missing)}")
+    frames["Pooled"] = pd.concat([frames[name] for name in _MARKETS], ignore_index=True)
+    lines = [
+        "| Dimension | Baseline it must beat | " + " | ".join(_FLOORS) + " |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for i, (title, baseline, model, reference) in enumerate(_DIMENSIONS):
+        cells = [_cell(frames[name], model, reference, floors[i]) for name, floors in _FLOORS.items()]
+        lines.append("| " + " | ".join([title, baseline, *cells]) + " |")
+    lines.extend(["", "Positive gain favours the model. Floor labels describe effect size only.", ""])
+    lines.extend(f"- {name} from `{sources[name]}`" for name in _MARKETS)
+    return "\n".join(lines) + "\n"

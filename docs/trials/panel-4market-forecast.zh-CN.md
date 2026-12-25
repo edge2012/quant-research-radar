@@ -1,6 +1,6 @@
 # 试验登记 — panel-4market-forecast
 
-[English](panel-4market-forecast.md) · 尚未推理 · 待批准笔记本运行预算
+[English](panel-4market-forecast.md) · 尚未推理 · 已批准缩小样本的笔记本运行预算
 
 ## 用途与依据
 
@@ -36,7 +36,42 @@ P 为信号收盘价，C 为实测收盘价，F 为预测收盘价。取截至 P
 
 **预算假设**　提议笔记本夜间运行八小时。8×3600/3874 向下取到一位小数，要求含摊销开销平均每次 **7.4 秒**。该速度未经笔记本实测。[本地耗时记录](../KRONOS-EVIDENCE.zh-CN.md)缺少 Kronos 运行时间。若实测每次共 c 秒，串行总耗时为 3874c/3600 小时。事先批准预算，耗尽即停，部分结果不下结论。
 
-在仓库根目录生成四份输入。批准后才执行 `uv run radar batch --config <file>`。面板模式仅保存标量得分，不生成图表。使用三个准确度章节，忽略旧排序结论和价格单位 MAE。
+## 冒烟测试
+
+已批准的配置采用 15 只 A 股，共 1,875 次预测，约四小时。上方 50 只 A 股的预算仅为原方案。先在仓库根目录运行以下命令，临时副本只替换模型。
+
+```sh
+set -e
+tmp=$(mktemp -d)
+for market in a-share hk us crypto; do
+  sed 's/^model: kronos$/model: mock/' "configs/panel-$market.yaml" > "$tmp/$market.yaml"
+  id=$(uv run radar batch --config "$tmp/$market.yaml")
+  run="${RADAR_RESULTS_DIR:-results}/$id"
+  echo "$market $(($(wc -l < "$run/batch.csv") - 1))"
+  sed -n '/^## Endpoint accuracy/,$p' "$run/batch.md"
+done
+```
+
+**四个市场均通过后才可启动真实推理。** 不含表头，A 股应有 900 行、港股 305 行、美股 310 行、加密资产 360 行。每份报告都须打印 `Endpoint accuracy`、`Path accuracy`、`Volatility accuracy`，并检查配对数和统计量是否有效。
+
+## 真实推理与评分表
+
+使用原配置，按市场命名 CSV 副本。忽略旧排序结论和价格单位 MAE。
+
+```sh
+set -e
+for market in a-share hk us crypto; do
+  id=$(uv run radar batch --config "configs/panel-$market.yaml")
+  cp "${RADAR_RESULTS_DIR:-results}/$id/batch.csv" "panel-$market.csv"
+done
+uv run radar panel --inputs panel-a-share.csv panel-hk.csv panel-us.csv panel-crypto.csv --out scorecard.md
+```
+
+表中沿用下方登记的 F，未针对较小样本重新估算。增益 ≥ F 为 `clears floor`，≤ −F 为 `worse than baseline`，其余为 `inside floor`。这些标签只描述效应大小，进入验证仍须满足下文的判断条件。
+
+### 原 50 只 A 股方案的配置生成记录
+
+保留以下代码供审计。本次运行直接使用仓库中的配置。
 
 ```python
 from pathlib import Path

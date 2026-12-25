@@ -23,6 +23,10 @@ class MockAdapter(BaseAdapter):
 
     def predict(self, df: pd.DataFrame) -> pd.Series:
         """Generate a future weekday open-price path using only the supplied historical close prices."""
+        opens, _ = self._walk(df)
+        return opens
+
+    def _walk(self, df: pd.DataFrame) -> tuple[pd.Series, np.random.Generator]:
         close = df["close"].to_numpy(dtype="<f8")
         digest = hashlib.sha256(close.tobytes()).digest()
         rng = np.random.default_rng([self.seed, int.from_bytes(digest[:8], "little")])
@@ -32,7 +36,19 @@ class MockAdapter(BaseAdapter):
             volatility = self.parameters["volatility"]
         values = close[-1] * np.exp(np.cumsum(rng.normal(drift, volatility, self.horizon)))
         dates = pd.bdate_range(df.index[-1] + pd.offsets.BDay(), periods=self.horizon)
-        return pd.Series(values, index=dates, name="open")
+        return pd.Series(values, index=dates, name="open"), rng
+
+    def predict_ohlc(self, df: pd.DataFrame, future: pd.DatetimeIndex | None = None) -> pd.DataFrame:
+        """Add reproducible intraday moves to the mock open path on the supplied sessions."""
+        path, rng = self._walk(df)
+        opens = path.to_numpy()
+        close = opens * np.exp(rng.normal(0, 0.006, self.horizon))
+        high = np.maximum(opens, close) * rng.uniform(1.001, 1.01, self.horizon)
+        low = np.minimum(opens, close) * rng.uniform(0.99, 0.999, self.horizon)
+        return pd.DataFrame({
+            "open": opens, "high": high, "low": low, "close": close,
+            "volume": rng.integers(1000, 100000, self.horizon),
+        }, index=path.index if future is None else future)
 
     def finetune(self, data: pd.DataFrame, min_volatility: float, destination: Path) -> dict:
         """Fit shared drift and volatility from per-symbol log returns and save reloadable weights."""

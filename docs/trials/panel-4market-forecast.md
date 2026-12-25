@@ -1,6 +1,6 @@
 # Trial registration — panel-4market-forecast
 
-[简体中文](panel-4market-forecast.zh-CN.md) · Before inference · Pending laptop budget approval
+[简体中文](panel-4market-forecast.zh-CN.md) · Before inference · Reduced laptop run approved
 
 ## Use and rationale
 
@@ -36,7 +36,42 @@ A eligibility is 44×48 + 13×49 + 3×50 because 001280.SZ and 001399.SZ have sh
 
 **Planning assumption** — propose one eight-hour laptop night. Round 8×3600/3874 down to **7.4 seconds per forecast** including amortised overhead. This is the required pace, unverified on the laptop. [Local throughput record](../KRONOS-EVIDENCE.md) lacks Kronos elapsed time. At measured all-in pace c the serial cost is 3874c/3600 hours. Approve this budget before starting. If exhausted, stop with no partial verdict.
 
-Generate the four batch inputs from the repository root. Run `uv run radar batch --config <file>` only after approval. Panel mode writes scalar scores without charts. Use the three accuracy sections and ignore the legacy ranking verdict and price-unit MAE.
+## Smoke test
+
+The approved configs use 15 A shares for 1,875 forecasts in about four hours. The 50-name budget above records the original plan. From the repository root, first switch only the model in temporary copies.
+
+```sh
+set -e
+tmp=$(mktemp -d)
+for market in a-share hk us crypto; do
+  sed 's/^model: kronos$/model: mock/' "configs/panel-$market.yaml" > "$tmp/$market.yaml"
+  id=$(uv run radar batch --config "$tmp/$market.yaml")
+  run="${RADAR_RESULTS_DIR:-results}/$id"
+  echo "$market $(($(wc -l < "$run/batch.csv") - 1))"
+  sed -n '/^## Endpoint accuracy/,$p' "$run/batch.md"
+done
+```
+
+**Start real inference only after all four pass.** Expect 900 A-share, 305 Hong Kong, 310 US and 360 crypto rows excluding headers. Each report must print `Endpoint accuracy`, `Path accuracy` and `Volatility accuracy`. Check pair counts and finite statistics in all three sections.
+
+## Real run and scorecard
+
+Run the original configs and label each CSV copy by market. Ignore the legacy ranking verdict and price-unit MAE.
+
+```sh
+set -e
+for market in a-share hk us crypto; do
+  id=$(uv run radar batch --config "configs/panel-$market.yaml")
+  cp "${RADAR_RESULTS_DIR:-results}/$id/batch.csv" "panel-$market.csv"
+done
+uv run radar panel --inputs panel-a-share.csv panel-hk.csv panel-us.csv panel-crypto.csv --out scorecard.md
+```
+
+The table retains the registered F values below without recalibration for the smaller sample. A gain ≥ F `clears floor`, a gain ≤ −F is `worse than baseline`, and the rest are `inside floor`. These labels describe effect size only. Apply the decision rules below separately.
+
+### Original 50-name configuration generation
+
+This code preserves the original plan for audit. Use the checked-in configs for the approved run.
 
 ```python
 from pathlib import Path

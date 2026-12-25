@@ -688,3 +688,24 @@ def test_panel_sweep_uses_one_ohlc_call_per_pair(batch_inputs, monkeypatch):
     assert scores["rv_actual_pct"].gt(0).all()
     assert "## Endpoint accuracy (4 pairs)" in (directory / "batch.md").read_text()
     assert not (directory / "charts").exists()
+
+
+def test_mock_panel_batch(batch_inputs):
+    config, _ = batch_inputs
+    config.write_text(config.read_text().replace(
+        "as_of: 2026-09-01",
+        "as_of_list: [2026-07-01, 2026-08-03, 2026-09-01]\nlookback: 90\npanel_metrics: true",
+    ))
+    first = _run(config)
+    second = _run(config)
+    for filename in ("batch.csv", "batch.md"):
+        assert (first / filename).read_bytes() == (second / filename).read_bytes()
+    rows = pd.read_csv(first / "batch.csv")
+    assert len(rows) == 6
+    assert np.isfinite(rows[batch.panel.COLUMNS]).all().all()
+    report = (first / "batch.md").read_text().split("## Endpoint accuracy")[1]
+    assert report.startswith(f" ({len(rows)} pairs)")
+    assert "## Path accuracy" in report and "## Volatility accuracy" in report
+    assert report.count(f"Paired n={len(rows)},") == 4
+    assert f"over {len(rows)} model paths" in report
+    assert all(token not in report.lower() for token in ("—", "nan", "inf"))
