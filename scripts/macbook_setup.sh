@@ -114,8 +114,10 @@ else
     echo "The sample is written to data/raw/csi300_sample.parquet. See docs/MACBOOK.md for the sample configuration."
 fi
 
-echo "Next steps (once real market data is available):"
+echo "Next steps:"
+echo "Portfolio evaluation - all symbols, rebalances on schedule (minutes to ~1 hour on MPS):"
 echo "  uv run radar eval --config configs/kronos-csi300.yaml"
+echo "Single-stock perception - one symbol, three paths (seconds after each weight load):"
 case ",$MODELS," in
     *",small,"*|*",all,"*) echo "  uv run radar forecast --config configs/forecast-600519-small.yaml" ;;
 esac
