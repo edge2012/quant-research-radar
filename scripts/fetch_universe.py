@@ -40,6 +40,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 COLUMNS = [
@@ -289,13 +290,24 @@ def main() -> int:
     fetcher = FETCHERS.get(market)
     if fetcher is None:
         raise SystemExit(f"Unknown market: {market}")
+    source = {
+        "a": "baostock (forward-adjusted, real suspension/limit flags)",
+        "hk": "Tencent ifzq fqkline (QFQ, no flags)",
+        "us": "Sina US daily K (adjusted, no flags)",
+        "crypto": "OKX history-candles 1Dutc (raw, 24/7)",
+    }[market]
 
     print(f"Fetching {len(symbols)} {market} symbols  {start} → {end}", flush=True)
     started = datetime.now(timezone.utc)
     data, failed = fetcher(symbols, start, end, args.throttle)
-    if data.empty:
-        print("No data fetched.", file=sys.stderr)
+    if "volume" not in data.columns:
+        print(f"{market} snapshot from {source} is missing the volume column.", file=sys.stderr)
         return 1
+    finite_volume = np.isfinite(data["volume"].to_numpy(dtype=float, na_value=np.nan))
+    if not finite_volume.any():
+        print(f"{market} snapshot from {source} has no finite volume values.", file=sys.stderr)
+        return 1
+    non_finite_count = int((~finite_volume).sum())
 
     data = data[COLUMNS]
     out = Path(args.out or f"data/raw/{universe_path.stem}.parquet")
@@ -306,12 +318,7 @@ def main() -> int:
     manifest = {
         "universe": str(universe_path),
         "market": market,
-        "source": {
-            "a": "baostock (forward-adjusted, real suspension/limit flags)",
-            "hk": "Tencent ifzq fqkline (QFQ, no flags)",
-            "us": "Sina US daily K (adjusted, no flags)",
-            "crypto": "OKX history-candles 1Dutc (raw, 24/7)",
-        }[market],
+        "source": source,
         "fetched_at": started.isoformat(),
         "range": [str(data["timestamp"].min().date()), str(data["timestamp"].max().date())],
         "rows": int(len(data)),
@@ -326,6 +333,7 @@ def main() -> int:
     print(f"Wrote {out}  {len(data):,} rows / {data['symbol'].nunique()} symbols / "
           f"{manifest['range'][0]} → {manifest['range'][1]}", flush=True)
     print(f"Wrote {manifest_path}  sha256={digest[:16]}…", flush=True)
+    print(f"Non-finite volume values: {non_finite_count}", flush=True)
     if failed:
         print(f"Failed symbols ({len(failed)}): {', '.join(failed)}", file=sys.stderr)
     return 0

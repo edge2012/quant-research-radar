@@ -14,8 +14,9 @@ HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890 \
   uv run python scripts/fetch_universe.py --universe configs/universes/crypto.yaml
 ```
 
-Always start these with `uv run` (or `.venv/bin/python`): a bare `python` is missing on many macOS setups. Every run writes `data/raw/<universe>.parquet` plus a manifest with the source, row counts, failures, and a SHA-256. Matching SHA-256 across machines means the same bytes were fetched.
+Always start these with `uv run` (or `.venv/bin/python`): a bare `python` is missing on many macOS setups. A successful fetch writes `data/raw/<universe>.parquet` plus a manifest with the source, row counts, failures, and a SHA-256. Matching SHA-256 across machines means the same bytes were fetched.
 Each snapshot carries daily OHLCVA bars (open, high, low, close, volume, and amount).
+If the `volume` column is missing or contains zero finite values, the fetcher reports the market and source and exits before writing the snapshot or manifest. Any existing files are preserved. On success, the fetcher reports the count of non-finite volume values and preserves individual missing volumes as `NaN`.
 
 ```sh
 uv run radar batch --config configs/batch-a-share.yaml

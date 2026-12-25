@@ -14,8 +14,9 @@ HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890 \
   uv run python scripts/fetch_universe.py --universe configs/universes/crypto.yaml
 ```
 
-这些命令必须以 `uv run`（或 `.venv/bin/python`）开头：不少 macOS 环境没有裸 `python`。每次采集会写出 `data/raw/<universe>.parquet`，并附带一份记录数据源、行数、失败标的和 SHA-256 的清单。两台机器得到相同的 SHA-256，说明采到的是同一份字节。
+这些命令必须以 `uv run`（或 `.venv/bin/python`）开头：不少 macOS 环境没有裸 `python`。采集成功后会写出 `data/raw/<universe>.parquet`，并附带一份记录数据源、行数、失败标的和 SHA-256 的清单。两台机器得到相同的 SHA-256，说明采到的是同一份字节。
 每份快照包含 OHLCVA 日线数据（开盘价、最高价、最低价、收盘价、成交量和成交额）。
+如果缺少 `volume` 列，或该列没有任何有限值，采集脚本会报告市场和数据源，并在写入快照或清单之前退出。已有文件会保留。采集成功时，脚本会报告非有限成交量值的数量，个别缺失的成交量仍保留为 `NaN`。
 
 ```sh
 uv run radar batch --config configs/batch-a-share.yaml
