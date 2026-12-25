@@ -1,40 +1,92 @@
-# Kronos small · CSI300 日频评测结论（第一轮）
+# Kronos on CSI 300: first evaluation report
 
-## 结论
+[简体中文](FINDINGS-kronos-csi300.zh-CN.md)
 
-**不足以判定 Kronos 有效，也不足以否定。当前数据量测不出来。**
+## What this is
 
-- Kronos Sharpe **+0.631**，相对同窗口随机基线（52 次）**z = +1.95，p = 0.057（单侧）**，排名 3/53。
-- 踩在 5% 线上但**不显著**；且 **IC 0.014 / RankIC 0.033 ≈ 0**，与 +15% 年化收益**互相矛盾** —— 高度疑似「集中持仓的运气」而非截面技能。
-- **不建议接入 GrinderAlpha。**
+An **evaluation report**: the criteria, the observed numbers, and how to read them.
+It does **not** decide whether the model should be adopted anywhere. Adoption and
+fine-tuning belong to a later phase and are out of scope for this repository.
 
-## 评测口径（可复现）
+## 1. How to see one stock (perception)
 
-| 项 | 值 |
+Portfolio metrics hide what a model actually does. `radar forecast` shows one symbol:
+
+```bash
+uv run radar forecast --config configs/forecast-600519-small.yaml
+uv run radar forecast --config configs/forecast-600519-base.yaml
+```
+
+For a signal date it plots three paths and reports the deviation:
+
+| Path | Meaning |
 |---|---|
-| 数据 | `data/raw/csi300.parquet`，300 只**当前**成分（baostock 前复权，**幸存者偏差**） |
-| 区间 | 2023-01-03 → 2026-12-24；测试窗 **2025-11-14 起**（权重公开 2025-09-09 之后） |
-| 配置 | `configs/kronos-csi300.yaml`：horizon=10, rebalance_every=10（已对齐）, lookback=128, top_n=25, sample_count=1 |
-| 决策次数 | 27 个截面 × 300 只 = 7,993 配对样本 |
-| 成本 | 3bp 佣金 + 5bp 滑点 + 5bp 印花税，另做双倍压力 |
+| Model forecast | The model's predicted closes for the next N trading days |
+| Random walk (flat) | The reference close held flat — the "do nothing" baseline |
+| Actual | Observed closes, once available |
 
-## 零假设分布（52 次，`model: mock` 随机预测，同一窗口）
+Metrics: MAE, MAPE, daily direction hit rate (non-flat forecasts only), endpoint
+cumulative return, endpoint return error, and the worst deviation day. A flat forecast
+has no direction, so its hit rate shows `—`.
 
-- Sharpe 均值 **−0.229**，标准差 **0.441**，min −1.547，max +0.684，13/52 ≥ 0。
-- 单侧 5% 门槛 ≈ **+0.497**；1% 门槛 ≈ **+0.797**。
+Outputs in `results/<run_id>/`: `forecast.md`, `forecast.svg`, `run.json`, `reproduce.sh`.
+Open the SVG in a browser to see the chart.
 
-## 关键发现（三条，按重要性）
+## 2. Portfolio evaluation: configuration
 
-1. **结构性天花板**：2025-09-09 之后只有约 1 年数据 → 27 次决策 → Sharpe 标准误 ≈ **0.44**；要 Sharpe **> 0.5** 才勉强显著，**> 0.8** 才算扎实。**任何模型在这份数据上都很难被证实。**
-2. **IC 与收益背离**：IC 0.014 ≈ 0 却有 +15%/年 → 不是广泛排序能力，更可能是**少数票的集中收益**。
-3. **基准不对等**（已确认的设计缺陷）：`equal_weight_hold` 是**买入持有**，`model`/`momentum20` 是**每 10 天再平衡**；在 300 只高波动当前成分上，**再平衡本身就能白赚一截**。跨这两者比较会系统性高估再平衡策略。**待修：加 `equal_weight_rebal`。**
+| Item | Value |
+|---|---|
+| Model | `kronos small` (24.7M); `kronos base` (102.3M) available as a reference |
+| Data | `data/raw/csi300.parquet`, 300 **current** constituents (baostock, forward-adjusted) |
+| Range | 2023-01-03 → 2026-12-24; test windows from **2025-11-14** (after the 2025-09-09 weight release) |
+| Config | `configs/kronos-csi300.yaml`: horizon 10, rebalance 10, lookback 128, top_n 25, sample_count 1 |
+| Cross-sections | 27 signals × 300 symbols = 7,993 paired samples |
+| Costs | 3 bp commission + 5 bp slippage + 5 bp stamp tax, plus a double-cost stress run |
 
-## 曾犯错（记录，避免重犯）
+## 3. Portfolio evaluation: observed results
 
-- 第一版零假设用了 **2025-05-13 起（+35% 上涨段）**，与 Kronos 的 **2025-11-14 起（−4% 下跌段）** 不可比，得出「z=−0.27、随机完胜」的**错误**结论。
-- 修复：新增 `test_start` 显式锁窗，基线必须与模型跑**同一段**。
+| Strategy | Annualized net return | Net Sharpe | Max drawdown | Turnover | Net P&L |
+|---|---:|---:|---:|---:|---:|
+| model | +15.0% | 0.631 | 24.7% | 7.6% | +162,403 |
+| momentum20 | −11.3% | −0.215 | 48.5% | 5.5% | −121,464 |
+| equal_weight_hold | −1.4% | −0.156 | 8.1% | 0.08% | −14,929 |
+| model (double costs) | +10.3% | 0.487 | 25.8% | 7.5% | +111,632 |
 
-## 下一步（可选，能定案）
+Cross-sectional skill was weak: **IC 0.014, RankIC 0.033** over 27 cross-sections.
+A +15% return with near-zero IC is a **concentration signature**, not broad ranking skill.
 
-- **A. horizon=5 / rebalance=5**：决策次数 27 → 约 54，标准误降 √2 → 0.63 可达 z≈2.8。代价：Kronos 前向约 16,000 次（MPS 数小时），且换手成本上升。
-- **B. 接受「一年数据判不了」**，Kronos 挂「未定」，用前向纸上运行逐月积累样本（长期主义）。
+Per-window RankIC: −0.033, 0.011, 0.022, 0.099, 0.232.
+
+## 4. Calibration: what does Sharpe 0.63 mean on this data?
+
+Fifty-two runs of the same pipeline with **random** predictions (`model: mock`, zero drift),
+forced to the same window via `test_start`:
+
+- Sharpe mean **−0.229**, standard deviation **0.441**, range −1.55 to +0.68.
+- Kronos at 0.631 sits at **z = +1.95**, rank 3 of 53, empirical **p = 0.057** (one-sided).
+- 5% threshold ≈ Sharpe 0.50; 1% threshold ≈ Sharpe 0.80.
+
+Reading: on one year of post-release data the Sharpe standard error is about 0.44.
+A strategy needs roughly Sharpe **> 0.8** before this data can separate it from noise.
+
+## 5. Known limits
+
+1. **Survivorship bias** — the universe is the *current* 300 constituents. Absolute
+   returns are inflated; cross-sectional ranks are affected less but not zero.
+2. **One year of post-release data** — at most ~27 rebalances, so the Sharpe standard
+   error is ~0.44. This is a property of the data, not of any model.
+3. **Benchmark mismatch** — `equal_weight_hold` is buy-and-hold while `model` and
+   `momentum20` rebalance every 10 days. On a dispersed, survivorship-biased universe,
+   rebalancing itself earns part of the gap. A rebalanced equal-weight baseline is
+   still to be added.
+4. **Forward-adjusted prices drift** — a later download of the same data differs after
+   corporate actions. Runs record `data_hash`; compare it before claiming reproduction.
+
+## 6. Reproduce
+
+```bash
+bash scripts/macbook_setup.sh --model all
+uv run radar eval --config configs/kronos-csi300.yaml
+uv run radar forecast --config configs/forecast-600519-small.yaml
+uv run radar forecast --config configs/forecast-600519-base.yaml
+```

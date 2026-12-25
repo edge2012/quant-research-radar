@@ -5,8 +5,9 @@ from pathlib import Path
 import typer
 
 from radar.catalog import Catalog, ModelNotFound, ModelUnavailable
-from radar.config import ExperimentConfig, FineTuneRequest, read_config
+from radar.config import ExperimentConfig, FineTuneRequest, ForecastConfig, read_config
 from radar.eval.runner import reproduce, run_evaluation, run_finetune, run_prediction
+from radar.forecast import run_forecast
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -34,6 +35,13 @@ def predict(config: Path = typer.Option(..., exists=True, dir_okay=False)):
     settings = _execute(lambda: ExperimentConfig.model_validate(read_config(config)))
     run_id, _, _ = _execute(run_prediction, settings, Catalog())
     typer.echo(run_id)
+
+
+@app.command()
+def forecast(config: Path = typer.Option(..., exists=True, dir_okay=False)):
+    """Compare a single-symbol price forecast with observed closes and a flat baseline."""
+    settings = _execute(lambda: ForecastConfig.model_validate(read_config(config)))
+    typer.echo(_execute(run_forecast, settings, Catalog()))
 
 
 @app.command()

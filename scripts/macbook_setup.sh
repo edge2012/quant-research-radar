@@ -1,6 +1,40 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+usage() {
+    cat <<'USAGE'
+Usage: bash scripts/macbook_setup.sh [--model small|base|all]
+
+  --model small        Download Kronos-small weights only (smaller, ~100 MB)
+  --model base         Download Kronos-base weights only (~400 MB)
+  --model all          Download both (default)
+  --model small,base   Comma-separated lists are accepted too
+
+The tokenizer is always downloaded. All revisions are pinned.
+USAGE
+}
+
+MODELS="all"
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --model) MODELS="${2:-}"; shift 2 ;;
+        --model=*) MODELS="${1#*=}"; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+    esac
+done
+if [[ -z "$MODELS" ]]; then
+    echo "--model requires a value: small, base, or all." >&2
+    exit 2
+fi
+IFS=',' read -r -a requested_models <<< "$MODELS"
+for name in "${requested_models[@]}"; do
+    case "$name" in
+        small|base|all) ;;
+        *) echo "Invalid --model value: $MODELS (use small, base, all, or a comma-separated list)." >&2; exit 2 ;;
+    esac
+done
+
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 if ! command -v uv >/dev/null 2>&1; then
@@ -33,20 +67,43 @@ uv sync --extra model --python "$(command -v "$python")"
 
 # Default the Hugging Face cache to the project to avoid writing to ~/.cache/huggingface.
 export HF_HOME="${HF_HOME:-$PWD/.hf_home}"
+export KRONOS_MODELS="$MODELS"
 # huggingface-hub 1.x renamed huggingface-cli to hf. The Python API works across versions.
 .venv/bin/python - <<'PY'
+import os
+import sys
+
 from huggingface_hub import snapshot_download
 
-for repo, revision, target in (
-    ("NeoQuasar/Kronos-small", "901c26c1332695a2a8f243eb2f37243a37bea320", "weights/Kronos-small"),
-    ("NeoQuasar/Kronos-Tokenizer-base", "0e0117387f39004a9016484a186a908917e22426", "weights/Kronos-Tokenizer-base"),
-):
-    snapshot_download(
-        repo,
-        revision=revision,
-        allow_patterns=["config.json", "model.safetensors"],
-        local_dir=target,
-    )
+requested = os.environ.get("KRONOS_MODELS", "all").strip().lower()
+wanted = {"small", "base"} if requested == "all" else {part.strip() for part in requested.split(",") if part.strip()}
+unknown = wanted - {"small", "base"}
+if not wanted or unknown:
+    print(f"Invalid --model value {requested!r}. Use small, base, all, or a comma-separated list.", file=sys.stderr)
+    raise SystemExit(2)
+
+catalog = {
+    "small": ("NeoQuasar/Kronos-small", "901c26c1332695a2a8f243eb2f37243a37bea320", "weights/Kronos-small"),
+    "base": ("NeoQuasar/Kronos-base", "2b554741eca47781b64468546e77fef3e85130e6", "weights/Kronos-base"),
+    "tokenizer": ("NeoQuasar/Kronos-Tokenizer-base", "0e0117387f39004a9016484a186a908917e22426", "weights/Kronos-Tokenizer-base"),
+}
+jobs = [catalog["tokenizer"]] + [catalog[name] for name in ("small", "base") if name in wanted]
+
+failed = False
+for repo, revision, target in jobs:
+    try:
+        snapshot_download(
+            repo,
+            revision=revision,
+            allow_patterns=["config.json", "model.safetensors"],
+            local_dir=target,
+        )
+        print(f"Ready: {target}")
+    except Exception as exc:
+        print(f"Download failed for {repo}: {exc}", file=sys.stderr)
+        failed = True
+if failed:
+    sys.exit(1)
 PY
 
 if [[ -f data/raw/csi300.parquet ]]; then
@@ -56,5 +113,12 @@ else
     echo "  uv run python scripts/make_sample_data.py"
     echo "The sample is written to data/raw/csi300_sample.parquet. See docs/MACBOOK.md for the sample configuration."
 fi
-echo "Run the following once real market data is available."
-echo "  uv run radar eval --config configs/kronos-small.yaml"
+
+echo "Next steps (once real market data is available):"
+echo "  uv run radar eval --config configs/kronos-csi300.yaml"
+case ",$MODELS," in
+    *",small,"*|*",all,"*) echo "  uv run radar forecast --config configs/forecast-600519-small.yaml" ;;
+esac
+case ",$MODELS," in
+    *",base,"*|*",all,"*) echo "  uv run radar forecast --config configs/forecast-600519-base.yaml" ;;
+esac

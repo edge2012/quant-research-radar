@@ -87,6 +87,16 @@ curl -X POST http://127.0.0.1:8000/v1/predict \
 
 Kronos small 使用本地上游源码和冻结的模型、分词器快照。MacBook 安装、样例数据、评测及结果回传见 [MacBook 操作手册](docs/MACBOOK.zh-CN.md)。
 
+## 感知模型能力
+
+```sh
+uv run radar forecast --config configs/forecast-600519-small.yaml
+```
+
+打开 `results/<run_id>/forecast.svg`，并列查看模型预测、实际收盘和恒定的随机游走基线，以及信号日前的价格历史。用 `forecast.md` 查看逐日收盘和偏差。`run.json` 记录了 `reproduce.sh` 所需的运行输入。
+
+这次对照仅用于直观感知模型在所选路径上的表现。[预测指南与 base 预设](docs/FORECAST.zh-CN.md)
+
 ## 复现
 
 ```sh

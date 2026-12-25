@@ -4,11 +4,14 @@ import sys
 from types import SimpleNamespace
 
 import pandas as pd
+import pytest
 
 from radar.adapters import get
+from radar.catalog import Catalog, ModelEntry
 
 
-def test_kronos_retries_on_cpu_and_keeps_amount(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("version", ["small", "base"])
+def test_kronos_retries_on_cpu_and_keeps_amount(tmp_path, monkeypatch, capsys, version):
     vendor = tmp_path / "vendor/kronos"
     (vendor / "model").mkdir(parents=True)
     (vendor / "model/__init__.py").touch()
@@ -16,7 +19,7 @@ def test_kronos_retries_on_cpu_and_keeps_amount(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "path", sys.path.copy())
 
     weights = tmp_path / "weights"
-    for name in ("Kronos-small", "Kronos-Tokenizer-base"):
+    for name in (f"Kronos-{version}", "Kronos-Tokenizer-base"):
         snapshot = weights / name
         snapshot.mkdir(parents=True)
         (snapshot / "config.json").touch()
@@ -60,8 +63,8 @@ def test_kronos_retries_on_cpu_and_keeps_amount(tmp_path, monkeypatch, capsys):
         manual_seed=seeds.append,
     ))
 
-    adapter = get("kronos")(horizon=2, lookback=2, sample_count=8)
-    adapter.load(str(weights), "auto")
+    entry = ModelEntry(name="kronos", version=version, params_m=0, status="ready")
+    adapter = Catalog(tmp_path).adapter(entry, weights, "auto", 42, horizon=2, lookback=2, sample_count=8)
     history = pd.DataFrame(
         {"open": [10.0, 11.0, 12.0], "high": [11.0, 12.0, 13.0], "low": [9.0, 10.0, 11.0],
          "close": [10.0, 11.0, 12.0], "amount": [1000.0, 1100.0, 1200.0]},
@@ -71,7 +74,12 @@ def test_kronos_retries_on_cpu_and_keeps_amount(tmp_path, monkeypatch, capsys):
     pd.testing.assert_series_equal(adapter.predict(history), expected)
     pd.testing.assert_series_equal(adapter.predict(history), expected)
     assert "volume" not in history
-    assert snapshots == [str(weights / "Kronos-Tokenizer-base"), str(weights / "Kronos-small")]
+    assert snapshots == [str(weights / "Kronos-Tokenizer-base"), str(weights / f"Kronos-{version}")]
     assert attempts == ["mps", "cpu", "cpu"]
     assert seeds == [42, 42, 42]
     assert capsys.readouterr().err.count("switched to CPU") == 1
+
+
+def test_kronos_missing_weights_include_setup_hint(tmp_path):
+    with pytest.raises(FileNotFoundError, match=r"Kronos-base.*bash scripts/macbook_setup\.sh"):
+        get("kronos")(version="base").load(str(tmp_path / "weights"), "auto")

@@ -27,7 +27,7 @@ bash scripts/macbook_setup.sh
 
 > **隔离性**：安装只写项目内 `.venv/`、`vendor/kronos/`、`weights/`、`.hf_home/`（HF 缓存已限制在项目内），**不动系统 Python 和全局 site-packages**。不想留痕迹就删掉这几个目录；uv 的共享包缓存可用 `uv cache clean` 清。
 
-脚本在 `vendor/kronos/` 准备上游源码，运行 `uv sync --extra model` 安装依赖，并把公开模型与分词器的固定快照分别下载到 `weights/Kronos-small/` 和 `weights/Kronos-Tokenizer-base/`。每个快照含 `config.json` 和 `model.safetensors`。之后的评测从本地加载。脚本会检查默认行情文件并提示如何准备数据。
+脚本在 `vendor/kronos/` 准备上游源码，运行 `uv sync --extra model` 安装依赖，并把模型的固定快照下载到 `weights/Kronos-small/` 和 `weights/Kronos-base/`，将共享分词器下载到 `weights/Kronos-Tokenizer-base/`。每个快照含 `config.json` 和 `model.safetensors`。之后的评测从本地加载。脚本会检查默认行情文件并提示如何准备数据。
 
 ## 4. 准备数据
 
@@ -107,3 +107,14 @@ SCP 参数使用绝对路径。带引号的本地路径中的 `~` 不会由 shel
 ## 9. 停止条件
 
 出现 OOM（内存不足）、NaN 或没有有效预测时，停止当前评测。先把批量降到 1（当前评测默认如此），将 `sample_count` 恢复为 1，必要时缩短 `lookback`。也可在 YAML 中设置 `device: cpu`，用样例数据复测。若预测仍为空，检查标的覆盖、行情长度、停牌标志和有效 OHLC，再重新评测。确认能够生成有限正价格和非空预测文件后再查看策略指标。
+
+## 10. 查看单只股票预测
+
+准备好 `data/raw/csi300.parquet` 后，运行任一预设。两者使用相同的标的、信号日和预测期数。
+
+```bash
+uv run radar forecast --config configs/forecast-600519-small.yaml
+uv run radar forecast --config configs/forecast-600519-base.yaml
+```
+
+打开 `results/<run_id>/forecast.svg` 和 `forecast.md`，查看模型预测、实际收盘和持平的随机游走基线。运行目录还包含清单和复现脚本。[预测指南](FORECAST.zh-CN.md)

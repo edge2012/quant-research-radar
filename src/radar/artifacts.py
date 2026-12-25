@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
@@ -100,6 +101,28 @@ class Run:
         checkpoint: Path | None = None,
     ) -> str:
         """Publish the directory after writing all seven files, plus a weights subdirectory for fine-tuning."""
+        def write_outputs(staged: Path) -> None:
+            for name, frame in (("predictions", predictions), ("trades", trades), ("nav", nav)):
+                frame.to_parquet(staged / f"{name}.parquet", index=False)
+            (staged / "report.md").write_text(report, encoding="utf-8")
+            if checkpoint is not None:
+                shutil.copytree(checkpoint, staged / "weights")
+
+        return self._publish(write_outputs, data_hash, weights_hash, extra)
+
+    def publish_files(
+        self, files: dict[str, str], *, data_hash: str, weights_hash: str, extra: dict | None = None,
+    ) -> str:
+        """Publish text outputs alongside the shared run metadata and replay script."""
+        def write_outputs(staged: Path) -> None:
+            for name, content in files.items():
+                (staged / name).write_text(content, encoding="utf-8")
+
+        return self._publish(write_outputs, data_hash, weights_hash, extra)
+
+    def _publish(
+        self, write_outputs: Callable[[Path], None], data_hash: str, weights_hash: str, extra: dict | None,
+    ) -> str:
         start = perf_counter()
         env = _freeze()
         git = None
@@ -112,9 +135,7 @@ class Run:
         self.catalog.results.mkdir(parents=True, exist_ok=True)
         staged = Path(tempfile.mkdtemp(prefix=".run-", dir=self.catalog.results))
         try:
-            for name, frame in (("predictions", predictions), ("trades", trades), ("nav", nav)):
-                frame.to_parquet(staged / f"{name}.parquet", index=False)
-            (staged / "report.md").write_text(report, encoding="utf-8")
+            write_outputs(staged)
             (staged / "env.txt").write_text(env, encoding="utf-8")
             script = staged / "reproduce.sh"
             script.write_text(
@@ -133,8 +154,6 @@ fi
                 encoding="utf-8",
             )
             script.chmod(0o755)
-            if checkpoint is not None:
-                shutil.copytree(checkpoint, staged / "weights")
             self.mark("artifacts", start)
             self.mark("total", self.started)
             manifest = {
