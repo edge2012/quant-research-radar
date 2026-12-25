@@ -4,6 +4,18 @@
 
 准备好本地 Parquet 快照和 Kronos 权重后，在项目根目录运行。每个预设的信号日均为 2026 年 9 月 1 日，预测 10 步，采样 50 条路径。
 
+快照不入库，首次使用时用 `scripts/fetch_universe.py` 采集。除 OKX 外，各数据源都可直连：
+
+```sh
+uv run --with baostock python scripts/fetch_universe.py --universe configs/universes/a_share.yaml
+uv run python scripts/fetch_universe.py --universe configs/universes/hk.yaml
+uv run python scripts/fetch_universe.py --universe configs/universes/us.yaml
+HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890 \
+  uv run python scripts/fetch_universe.py --universe configs/universes/crypto.yaml
+```
+
+这些命令必须以 `uv run`（或 `.venv/bin/python`）开头：不少 macOS 环境没有裸 `python`。每次采集会写出 `data/raw/<universe>.parquet`，并附带一份记录数据源、行数、失败标的和 SHA-256 的清单。两台机器得到相同的 SHA-256，说明采到的是同一份字节。
+
 ```sh
 uv run radar batch --config configs/batch-a-share.yaml
 uv run radar batch --config configs/batch-hk.yaml
