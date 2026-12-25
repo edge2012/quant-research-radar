@@ -14,8 +14,9 @@ import pandas as pd
 from radar.adapters.base import BaseAdapter
 from radar.artifacts import Run, fingerprint, frame_hash
 from radar.catalog import Catalog, ModelEntry, ModelUnavailable
-from radar.config import ExperimentConfig, FineTuneRequest
+from radar.config import ExperimentConfig, FineTuneRequest, ForecastConfig
 from radar.data import OHLC, read_data
+from radar.forecast import run_forecast
 
 from .backtest import NAV_COLUMNS, TRADE_COLUMNS, backtest, market_data
 from .metrics import correlations, max_drawdown, sharpe, turnover
@@ -421,6 +422,8 @@ def reproduce(manifest: Path, catalog: Catalog) -> str:
     run = json.loads(manifest.read_text(encoding="utf-8"))
     if run["operation"] == "finetune":
         return run_finetune(FineTuneRequest.model_validate(run["config"]), catalog, run)
+    if run["operation"] == "forecast":
+        return run_forecast(ForecastConfig.model_validate(run["config"]), catalog, run)
     config = ExperimentConfig.model_validate(run["config"])
     if run["operation"] == "predict":
         return run_prediction(config, catalog, run)[0]

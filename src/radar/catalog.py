@@ -99,8 +99,13 @@ class Catalog:
     ):
         """Create and load a request-specific adapter on demand."""
         if entry.status != "ready":
-            raise ModelUnavailable(f"Model is currently unavailable: {entry.name}@{entry.version} ({entry.status})")
-        options = {"lookback": lookback, "sample_count": sample_count} if entry.name == "kronos" else {}
+            message = f"Model is currently unavailable: {entry.name}@{entry.version} ({entry.status})"
+            if entry.name == "kronos" and entry.status == "awaiting_weights":
+                message += ". Run bash scripts/macbook_setup.sh"
+            raise ModelUnavailable(message)
+        options = {}
+        if entry.name == "kronos":
+            options = {"lookback": lookback, "sample_count": sample_count, "version": entry.version}
         adapter = get(entry.name)(horizon=horizon, seed=seed, **options)
         adapter.load(str(weights) if weights is not None else "", device)
         return adapter

@@ -83,6 +83,21 @@ class ExperimentConfig(PredictionRequest):
         return value
 
 
+class ForecastConfig(Settings):
+    """Single-symbol close-price forecast with a fixed signal date."""
+
+    model: str = Field(default="kronos", pattern=r"^[a-zA-Z0-9_-]+$")
+    version: str = Field(default="small", pattern=r"^[a-zA-Z0-9_.-]+$")
+    symbol: str = Field(pattern=r"^[a-zA-Z0-9_.-]+$")
+    as_of: date
+    lookback: int = Field(default=128, ge=2)
+    horizon: int = Field(default=10, ge=1)
+    history: int = Field(default=60, ge=0)
+    sample_count: int = Field(default=1, ge=1)
+    device: str = "auto"
+    dataset_path: str = Field(default="data/raw/csi300.parquet", min_length=1)
+
+
 class FineTuneSettings(Settings):
     """Training device, random seed, and volatility floor."""
 

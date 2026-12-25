@@ -10,3 +10,10 @@
   weights_path: weights
   released_at: 2025-09-09
   paper: https://arxiv.org/abs/2508.02739
+- name: kronos
+  version: base
+  params_m: 102.3
+  status: ready
+  weights_path: weights
+  released_at: 2025-09-09
+  paper: https://arxiv.org/abs/2508.02739

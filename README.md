@@ -84,6 +84,16 @@ Deploy one service process per results directory for the asynchronous fine-tunin
 
 Kronos small uses local upstream source code and frozen model and tokenizer snapshots. See the [MacBook guide](docs/MACBOOK.md) for setup, sample data, evaluation, and result transfer.
 
+## See a forecast
+
+```sh
+uv run radar forecast --config configs/forecast-600519-small.yaml
+```
+
+Open `results/<run_id>/forecast.svg` to see the model forecast, realized closes, and flat random-walk baseline alongside the price history. `forecast.md` shows daily closes and deviations. `run.json` records the inputs for `reproduce.sh`.
+
+Use the comparison to see how a model behaved on one selected path. [Forecast guide and base preset](docs/FORECAST.md)
+
 ## Reproduction
 
 ```sh

@@ -57,7 +57,7 @@ Adding a twentieth model should require zero changes to `eval/`.
 
 RankIC measures ranking. Report gross profit, costs, and net profit separately.
 
-## 7. Promotion criteria for GrinderAlpha paper trading
+## 7. Promotion criteria
 
 All criteria must be met.
 

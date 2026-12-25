@@ -27,7 +27,7 @@ bash scripts/macbook_setup.sh
 
 > **Installation paths.** The setup writes environment files, upstream source, weights, and the Hugging Face cache under the project in `.venv/`, `vendor/kronos/`, `weights/`, and `.hf_home/`, respectively. The system Python and global site-packages stay untouched. Remove these directories to remove the project-local installation. Use `uv cache clean` to clear uv's shared package cache.
 
-The script prepares the upstream source in `vendor/kronos/`, installs dependencies with `uv sync --extra model`, and downloads pinned snapshots of the public model and tokenizer into `weights/Kronos-small/` and `weights/Kronos-Tokenizer-base/`, respectively. Each snapshot contains `config.json` and `model.safetensors`. Evaluation loads these files locally. The script checks for the default market data file and prints data preparation instructions.
+The script prepares the upstream source in `vendor/kronos/`, installs dependencies with `uv sync --extra model`, and downloads the pinned model snapshots into `weights/Kronos-small/` and `weights/Kronos-base/` and the shared tokenizer into `weights/Kronos-Tokenizer-base/`. Each snapshot contains `config.json` and `model.safetensors`. Evaluation loads these files locally. The script checks for the default market data file and prints data preparation instructions.
 
 ## 4. Prepare data
 
@@ -107,3 +107,14 @@ Use absolute paths for SCP arguments. The shell leaves `~` unexpanded inside quo
 ## 9. When to stop a run
 
 Stop the evaluation if it runs out of memory (OOM), produces NaN, or yields no valid predictions. Reduce the batch size to 1 (the current evaluation default), restore `sample_count` to 1, and shorten `lookback` if needed. You can also set `device: cpu` in the YAML and retry with the sample data. If predictions are still empty, check symbol coverage, data length, suspension flags, and valid OHLC values before rerunning the evaluation. Confirm that the run produces finite positive prices and a nonempty predictions file before examining strategy metrics.
+
+## 10. Inspect a single-stock forecast
+
+With `data/raw/csi300.parquet` in place, run either preset. Each uses the same symbol, signal date, and horizon.
+
+```bash
+uv run radar forecast --config configs/forecast-600519-small.yaml
+uv run radar forecast --config configs/forecast-600519-base.yaml
+```
+
+Open `results/<run_id>/forecast.svg` and `forecast.md` to view the forecast, observed closes, and flat random-walk baseline. The run directory includes the manifest and replay script. [Forecast guide](FORECAST.md)

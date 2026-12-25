@@ -13,6 +13,23 @@ from .base import BaseAdapter
 from .registry import register
 
 MAX_CONTEXT = 512
+SNAPSHOT_FILES = ("config.json", "model.safetensors")
+
+
+def local_snapshots(weights_dir: str | Path, version: str) -> tuple[Path, Path]:
+    """Resolve the versioned model and shared tokenizer snapshots."""
+    model_path = Path(weights_dir) / f"Kronos-{version}"
+    tokenizer_path = Path(weights_dir) / "Kronos-Tokenizer-base"
+    for snapshot in (model_path, tokenizer_path):
+        if not snapshot.is_dir():
+            raise FileNotFoundError(
+                f"Kronos weights directory not found: {snapshot}. Run bash scripts/macbook_setup.sh --model {version}"
+            )
+        if not all((snapshot / filename).is_file() for filename in SNAPSHOT_FILES):
+            raise FileNotFoundError(
+                f"Incomplete local Kronos snapshot at {snapshot}. Run bash scripts/macbook_setup.sh --model {version}"
+            )
+    return model_path, tokenizer_path
 
 
 @register("kronos")
@@ -22,24 +39,26 @@ class KronosAdapter(BaseAdapter):
     # Torch shares its sampling seed across the process. Keep seeding and sampling together for each Kronos request.
     _sampling_lock = Lock()
 
-    def __init__(self, *, horizon: int = 6, seed: int = 42, lookback: int = 128, sample_count: int = 1):
+    def __init__(
+        self, *, horizon: int = 6, seed: int = 42, lookback: int = 128, sample_count: int = 1,
+        version: str = "small",
+    ):
         super().__init__(horizon=horizon, seed=seed)
         if not 1 <= horizon <= MAX_CONTEXT:
             raise ValueError(f"Kronos horizon must be between 1 and {MAX_CONTEXT}")
         self.lookback = lookback
         self.sample_count = sample_count
+        self.version = version
 
     def load(self, weights_dir: str, device: str) -> None:
         """Load the model and tokenizer from local snapshots, importing Torch only here."""
+        model_path, tokenizer_path = local_snapshots(weights_dir, self.version)
         project = Path(os.environ.get("RADAR_PROJECT_ROOT", Path(__file__).resolve().parents[3]))
         vendor = (project / "vendor/kronos").resolve()
         if not (vendor / "model/__init__.py").is_file():
-            raise FileNotFoundError(f"Kronos source not found at {vendor}. Run bash scripts/macbook_setup.sh")
-        model_path = Path(weights_dir) / "Kronos-small"
-        tokenizer_path = Path(weights_dir) / "Kronos-Tokenizer-base"
-        for snapshot in (model_path, tokenizer_path):
-            if not all((snapshot / filename).is_file() for filename in ("config.json", "model.safetensors")):
-                raise FileNotFoundError(f"Incomplete local Kronos snapshot at {snapshot}. Run bash scripts/macbook_setup.sh")
+            raise FileNotFoundError(
+                f"Kronos source not found at {vendor}. Run bash scripts/macbook_setup.sh --model {self.version}"
+            )
 
         if str(vendor) not in sys.path:
             sys.path.insert(0, str(vendor))
