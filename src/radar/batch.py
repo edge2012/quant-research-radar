@@ -24,10 +24,15 @@ from radar.forecast import (
 )
 from radar.forecast_chart import render_svg
 
-CSV_COLUMNS = [
+PATH_COLUMNS = [
     "date", "symbol", "name", "type", "mae", "flat_mae", "delta_mae_pct", "direction_hit_rate",
-    "endpoint_model_pct", "endpoint_actual_pct", "endpoint_error_pp", "verdict", "beats_constant",
-    "drift_mae", "delta_mae_vs_drift_pct", "beats_drift", "drift_ic_endpoint_pct",
+]
+ENDPOINT_COLUMNS = ["endpoint_model_pct", "endpoint_actual_pct", "endpoint_error_pp"]
+BASELINE_COLUMNS = ["verdict", "beats_constant", "drift_mae", "delta_mae_vs_drift_pct", "beats_drift"]
+CSV_COLUMNS = [*PATH_COLUMNS, *ENDPOINT_COLUMNS, *BASELINE_COLUMNS, "drift_ic_endpoint_pct"]
+MEAN_SCORE_COLUMNS = [
+    *PATH_COLUMNS, "signal_model_pct", "signal_actual_pct", "signal_error_pp",
+    *ENDPOINT_COLUMNS, "drift_ic_endpoint_pct", "drift_signal_pct", *BASELINE_COLUMNS,
 ]
 
 METRIC_NOTES = [
@@ -63,12 +68,32 @@ class Universe(BaseModel):
     symbols: list[UniverseSymbol] = Field(min_length=1)
 
 
-def _score(member: UniverseSymbol, forecast: SymbolForecast, closes: pd.Series, trailing: int) -> dict:
+def _mean_return(anchor: float, prices: np.ndarray) -> float:
+    # A missing close makes the full-window mean undefined.
+    return 100 * (prices.mean() / anchor - 1)
+
+
+def _metric_notes(signal: str) -> list[str]:
+    if signal == "mean":
+        return [
+            *METRIC_NOTES,
+            "- Path-mean ICs pair model, trailing drift, and actual signals on the same symbols. "
+            "The actual path-mean signal requires an observed close at every forecast step.",
+        ]
+    return METRIC_NOTES
+
+
+def _score(member: UniverseSymbol, forecast: SymbolForecast, closes: pd.Series, config: BatchConfig) -> dict:
     anchor = forecast.reference_close
     future = forecast.future
     actual = future["Actual"].to_numpy()
-    model = path_metrics(anchor, future["Model forecast"].to_numpy(), actual)
+    predicted = future["Model forecast"].to_numpy()
+    model = path_metrics(anchor, predicted, actual)
     flat = path_metrics(anchor, future["Random walk (flat)"].to_numpy(), actual)
+    endpoint_actual = 100 * (actual[-1] / anchor - 1)
+    use_mean = config.signal == "mean"
+    model_signal = _mean_return(anchor, predicted) if use_mean else model.endpoint_return
+    actual_signal = _mean_return(anchor, actual) if use_mean else endpoint_actual
     if model.mae < flat.mae:
         verdict = "beats_flat"
     elif model.mae > flat.mae:
@@ -82,12 +107,15 @@ def _score(member: UniverseSymbol, forecast: SymbolForecast, closes: pd.Series, 
         "flat_mae": flat.mae,
         "delta_mae_pct": 100 * (model.mae - flat.mae) / flat.mae if flat.mae else float("nan"),
         "direction_hit_rate": model.direction_hit_rate,
+        "signal_model_pct": model_signal,
+        "signal_actual_pct": actual_signal,
+        "signal_error_pp": model_signal - actual_signal,
         "endpoint_model_pct": model.endpoint_return,
-        "endpoint_actual_pct": 100 * (actual[-1] / anchor - 1),
+        "endpoint_actual_pct": endpoint_actual,
         "endpoint_error_pp": model.endpoint_error,
         "verdict": verdict,
     }
-    if len(closes) == trailing:
+    if len(closes) == config.trailing:
         daily_drift = (closes.iat[-1] / closes.iat[0]) ** (1 / (len(closes) - 1)) - 1
         prices = anchor * (1 + daily_drift) ** np.arange(1, len(future) + 1)
         drift = path_metrics(anchor, prices, actual)
@@ -97,6 +125,7 @@ def _score(member: UniverseSymbol, forecast: SymbolForecast, closes: pd.Series, 
             delta_mae_vs_drift_pct=100 * difference / drift.mae if drift.mae else np.nan,
             beats_drift="true" if difference < 0 else "false",
             drift_ic_endpoint_pct=drift.endpoint_return,
+            drift_signal_pct=_mean_return(anchor, prices) if use_mean else drift.endpoint_return,
         )
     return score
 
@@ -118,15 +147,15 @@ def _compare_constant(scores: pd.DataFrame, actual_paths: list[np.ndarray], hori
     scores["delta_mae_vs_constant_pct"] = 100 * difference / constant_mae.where(constant_mae.ne(0))
 
 
-def _rank_ic(scores: pd.DataFrame, prediction_column: str) -> tuple[float, int, float]:
-    endpoints = scores[[prediction_column, "endpoint_actual_pct"]]
-    count = len(endpoints)
+def _rank_ic(scores: pd.DataFrame, prediction: str, actual: str) -> tuple[float, int, float]:
+    pairs = scores[[prediction, actual]]
+    count = len(pairs)
     unavailable = float("nan")
-    if endpoints.nunique().lt(2).any():
+    if pairs.nunique().lt(2).any():
         return unavailable, count, unavailable
 
-    ranks = endpoints.rank()
-    ic = float(ranks[prediction_column].corr(ranks["endpoint_actual_pct"], method="pearson"))
+    ranks = pairs.rank()
+    ic = float(ranks[prediction].corr(ranks[actual], method="pearson"))
     ic = max(-1.0, min(ic, 1.0))
     if count < 4:
         return ic, count, unavailable
@@ -136,11 +165,16 @@ def _rank_ic(scores: pd.DataFrame, prediction_column: str) -> tuple[float, int, 
     return ic, count, 1 - erf(abs(z) / sqrt(2))
 
 
-def _rank_ics(scores: pd.DataFrame) -> tuple[tuple[float, int, float], tuple[float, int, float]]:
-    model = "endpoint_model_pct"
-    drift = "drift_ic_endpoint_pct"
-    paired = scores.dropna(subset=[model, drift, "endpoint_actual_pct"])
-    return _rank_ic(paired, model), _rank_ic(paired, drift)
+def _signal_columns(signal: str) -> tuple[str, str, str]:
+    if signal == "mean":
+        return "signal_model_pct", "signal_actual_pct", "drift_signal_pct"
+    return "endpoint_model_pct", "endpoint_actual_pct", "drift_ic_endpoint_pct"
+
+
+def _rank_ics(scores: pd.DataFrame, signal: str) -> tuple[tuple[float, int, float], tuple[float, int, float]]:
+    model, actual, drift = _signal_columns(signal)
+    paired = scores.dropna(subset=[model, actual, drift])
+    return _rank_ic(paired, model, actual), _rank_ic(paired, drift, actual)
 
 
 def _format(value: float, suffix: str = "", digits: int = 2, *, signed: bool = False) -> str:
@@ -196,20 +230,46 @@ def _ordering_reading(ic: float, count: int, p: float) -> str:
     return f"{direction} but indistinguishable from noise at this sample size."
 
 
+def _level_cells(predicted: float, actual: float) -> tuple[str, str, str]:
+    return (
+        _format(predicted, "%", 1, signed=True),
+        _format(actual, "%", 1, signed=True),
+        _format(predicted - actual, " pp", 1, signed=True),
+    )
+
+
+def _signal_tables(
+    scores: pd.DataFrame, mean_ics: tuple[tuple[float, int, float], tuple[float, int, float]],
+) -> list[str]:
+    header = [
+        "| Signal | Rank IC | p | Median predicted | Median actual | Level bias |",
+        "|---|---:|---:|---:|---:|---:|",
+    ]
+    model_rows = []
+    drift_rows = []
+    signals = [("mean", "mean (path)", mean_ics), ("endpoint", "endpoint", _rank_ics(scores, "endpoint"))]
+    for signal, label, ics in signals:
+        model, actual, drift = _signal_columns(signal)
+        actual_median = scores[actual].median()
+        for rows, prediction, (ic, _, p) in zip((model_rows, drift_rows), (model, drift), ics):
+            levels = " | ".join(_level_cells(scores[prediction].median(), actual_median))
+            rows.append(f"| {label} | {_format(ic, signed=True)} | {_format(p)} | {levels} |")
+    return [*header, *model_rows, "", "## Trailing drift cross-section", "", *header, *drift_rows]
+
+
 def _markdown(
     config: BatchConfig, universe: Universe, model: str, scores: pd.DataFrame, skipped: dict[str, str],
 ) -> str:
-    (ic, rank_count, p), (drift_ic, _, _) = _rank_ics(scores)
-    predicted = scores["endpoint_model_pct"].median()
-    actual = scores["endpoint_actual_pct"].median()
-    bias = predicted - actual
+    ics = _rank_ics(scores, config.signal)
+    (ic, rank_count, p), (drift_ic, _, _) = ics
+    model_column, actual_column, _ = _signal_columns(config.signal)
+    predicted_text, actual_text, bias_text = _level_cells(
+        scores[model_column].median(), scores[actual_column].median(),
+    )
     constant_wins = int(scores["beats_constant"].eq("true").sum())
     constant_delta = scores["delta_mae_vs_constant_pct"].median()
     ic_text = _format(ic, signed=True)
     p_text = _format(p)
-    predicted_text = _format(predicted, "%", 1, signed=True)
-    actual_text = _format(actual, "%", 1, signed=True)
-    bias_text = _format(bias, " pp", 1, signed=True)
     count = len(scores)
     lines = [
         f"# Batch forecast · {universe.market} · {len(universe.symbols)} symbols",
@@ -230,14 +290,26 @@ def _markdown(
             f"{_format(row.direction_hit_rate, '%', 1)} | {_format(row.endpoint_model_pct, '%')} | "
             f"{_format(row.endpoint_actual_pct, '%')} | {_format(row.endpoint_error_pp, ' pp')} | {row.verdict} |"
         )
+    lines.extend(["", "## Cross-section", ""])
+    if config.signal == "mean":
+        lines.extend([
+            *_signal_tables(scores, ics),
+            "",
+            "## Constant drift",
+            "",
+            "| Beats constant | Median ΔMAE vs constant |",
+            "|---:|---:|",
+            f"| {constant_wins} | {_format(constant_delta, '%', 1)} |",
+        ])
+    else:
+        lines.extend([
+            "| Rank IC | p | Median predicted | Median actual | Level bias | Beats constant | Median ΔMAE vs constant |",
+            "|---:|---:|---:|---:|---:|---:|---:|",
+            f"| {ic_text} | {p_text} | {predicted_text} | {actual_text} | {bias_text} | {constant_wins} | "
+            f"{_format(constant_delta, '%', 1)} |",
+        ])
+    constant_target = "the median predicted endpoint" if config.signal == "mean" else "the same median"
     lines.extend([
-        "",
-        "## Cross-section",
-        "",
-        "| Rank IC | p | Median predicted | Median actual | Level bias | Beats constant | Median ΔMAE vs constant |",
-        "|---:|---:|---:|---:|---:|---:|---:|",
-        f"| {ic_text} | {p_text} | {predicted_text} | {actual_text} | {bias_text} | {constant_wins} | "
-        f"{_format(constant_delta, '%', 1)} |",
         "",
         *_aggregate_table(universe, scores),
         "",
@@ -249,7 +321,7 @@ def _markdown(
         f"- Versus drift: rank IC {ic_text} for the model against {_format(drift_ic, signed=True)} "
         f"for a {config.trailing}-day trailing drift.",
         f"- Against baselines: {_wins(scores)}/{count} symbols beat the flat baseline; "
-        f"{constant_wins}/{count} beat a constant drift at the same median.",
+        f"{constant_wins}/{count} beat a constant drift at {constant_target}.",
         "",
         f"This is one signal date across {count} symbols, not statistical evidence. Repeat across several "
         "dates before citing it. MAE is compared with a flat baseline that predicts the reference close "
@@ -258,7 +330,7 @@ def _markdown(
         "## Notes",
         "",
         *(f"- Skipped {symbol}: {reason}" for symbol, reason in skipped.items()),
-        *METRIC_NOTES,
+        *_metric_notes(config.signal),
     ])
     return "\n".join(lines) + "\n"
 
@@ -317,11 +389,12 @@ def _sweep_markdown(
     config: BatchConfig, universe: Universe, model: str, scores: pd.DataFrame,
     scores_by_date: dict[str, pd.DataFrame], skips_by_date: dict[str, dict[str, str]],
 ) -> str:
+    signal_label = " · Ranking signal **mean (path)**" if config.signal == "mean" else ""
     lines = [
         f"# Batch forecast · {universe.market} · {len(universe.symbols)} symbols",
         "",
         f"Model **{model}** · **{len(scores_by_date)} signal dates** · "
-        f"Horizon **{config.horizon} trading days** · **{config.sample_count}** samples",
+        f"Horizon **{config.horizon} trading days** · **{config.sample_count}** samples{signal_label}",
         "",
         "## Per date",
         "",
@@ -330,10 +403,11 @@ def _sweep_markdown(
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     daily_rows = []
+    model_column, actual_column, _ = _signal_columns(config.signal)
     for day, day_scores in scores_by_date.items():
-        (ic, _, p), (drift_ic, _, _) = _rank_ics(day_scores)
-        predicted = day_scores["endpoint_model_pct"].median()
-        actual = day_scores["endpoint_actual_pct"].median()
+        (ic, _, p), (drift_ic, _, _) = _rank_ics(day_scores, config.signal)
+        predicted = day_scores[model_column].median()
+        actual = day_scores[actual_column].median()
         bias = predicted - actual
         count = len(day_scores)
         flat_wins = _wins(day_scores)
@@ -364,6 +438,7 @@ def _sweep_markdown(
     paired_count = len(differences)
     comparison_p = _sign_test(higher, paired_count)
     higher_dates = f"{higher}/{paired_count}" if paired_count else "—"
+    constant_target = "the daily median predicted endpoint" if config.signal == "mean" else "the same daily median"
     lines.extend([
         "",
         "## Pooled",
@@ -387,7 +462,7 @@ def _sweep_markdown(
         f"- Level: the median daily level bias was {_format(daily['bias'].median(), ' pp', 1, signed=True)}.",
         f"- Against baselines: across dates, a mean {_format(daily['flat_share'].mean(), '%', 1)} of symbols "
         f"beat the flat baseline and {_format(daily['constant_share'].mean(), '%', 1)} beat a constant drift "
-        "at the same daily median.",
+        f"at {constant_target}.",
         _drift_reading(config.trailing, higher, paired_count, comparison_p),
         "",
         *_aggregate_table(universe, scores),
@@ -398,7 +473,7 @@ def _sweep_markdown(
           for day in daily.loc[daily["ic"].isna(), "date"]),
         *(f"- Skipped {symbol} on {day}: {reason}"
           for day, skipped in skips_by_date.items() for symbol, reason in skipped.items()),
-        *METRIC_NOTES,
+        *_metric_notes(config.signal),
     ])
     return "\n".join(lines) + "\n"
 
@@ -462,7 +537,8 @@ def run_batch(config: BatchConfig, catalog: Catalog, expected: dict | None = Non
 
     started = perf_counter()
     forecast_settings = {
-        key: value for key, value in run.config.items() if key not in {"universe", "as_of", "as_of_list", "trailing"}
+        key: value for key, value in run.config.items()
+        if key not in {"universe", "as_of", "as_of_list", "trailing", "signal"}
     }
     bars_by_symbol = {symbol: bars for symbol, bars in data.groupby("symbol", sort=False)}
     files = {}
@@ -493,13 +569,13 @@ def run_batch(config: BatchConfig, catalog: Catalog, expected: dict | None = Non
                 skipped[symbol] = str(exc) + "."
                 continue
             closes = bars.loc[:as_of, "close"].dropna().tail(config.trailing)
-            rows.append({"date": day, **_score(member, forecast, closes, config.trailing)})
+            rows.append({"date": day, **_score(member, forecast, closes, config)})
             actual_paths.append(forecast.future["Actual"].to_numpy())
             files[f"{chart_dir}/{symbol}.svg"] = render_svg(
                 symbol, as_of, forecast.chart_history, forecast.future,
                 subtitle=f"{model} · {config.sample_count} samples",
             )
-        scores = pd.DataFrame(rows, columns=[*CSV_COLUMNS, "reference_close"])
+        scores = pd.DataFrame(rows, columns=[*MEAN_SCORE_COLUMNS, "reference_close"])
         _compare_constant(scores, actual_paths, config.horizon)
         scores_by_date[day] = scores
         skips_by_date[day] = skipped
@@ -511,6 +587,10 @@ def run_batch(config: BatchConfig, catalog: Catalog, expected: dict | None = Non
         files["batch.md"] = _sweep_markdown(config, universe, model, scores, scores_by_date, skips_by_date)
     else:
         files["batch.md"] = _markdown(config, universe, model, scores, skipped)
-    files["batch.csv"] = scores.to_csv(index=False, columns=CSV_COLUMNS)
+    if config.signal == "mean":
+        csv_scores = scores[MEAN_SCORE_COLUMNS].rename(columns={"drift_ic_endpoint_pct": "drift_endpoint_pct"})
+    else:
+        csv_scores = scores[CSV_COLUMNS]
+    files["batch.csv"] = csv_scores.to_csv(index=False)
     run.mark("comparison", started)
     return run.publish_files(files, **hashes, extra=metadata)

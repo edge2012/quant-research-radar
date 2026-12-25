@@ -1,8 +1,11 @@
 """Exercise universe scoring, report artifacts, and CLI error handling."""
 
+import csv
+import hashlib
 import json
 import sys
 from datetime import date
+from math import atanh, erf, sqrt
 from pathlib import Path
 from unittest.mock import patch
 
@@ -213,6 +216,137 @@ def _set_sweep_dates(config: Path, dates: list[str]) -> None:
 def _table_rows(report: str, heading: str) -> list[list[str]]:
     table = report.split(f"## {heading}\n\n")[1].split("\n\n")[0]
     return [[cell.strip() for cell in line.strip("|").split("|")] for line in table.splitlines()[2:]]
+
+
+@pytest.mark.parametrize(
+    ("dates", "markdown_hash", "csv_hash"),
+    [
+        (
+            None,
+            "b3224e66d3ef7b4fbdfa03f22a7e47b2a00e850c6bb73653833e0b2aee5dd27b",
+            "b36a171e370b7a07aa95d3d8b8244e2f0b0ae14c773d64ca9a551e330a06fd14",
+        ),
+        (
+            ["2026-09-01", "2026-08-03"],
+            "4ad95889bbc008721763e5736e0fc4b1b08f35e064e31412dc56ade3b2d95d95",
+            "c2a59108dd325047251bdc138b8583d34321ea91c9b4bd6aa73f02d66047ac90",
+        ),
+    ],
+)
+def test_batch_endpoint_matches_baseline(batch_inputs, dates, markdown_hash, csv_hash):
+    # Snapshots generated with batch_inputs in a detached worktree at 93cdee7.
+    config, _ = batch_inputs
+    if dates is not None:
+        _set_sweep_dates(config, dates)
+    with config.open("a", encoding="utf-8") as stream:
+        stream.write("signal: endpoint\n")
+
+    directory = _run(config)
+
+    assert hashlib.sha256((directory / "batch.md").read_bytes()).hexdigest() == markdown_hash
+    assert hashlib.sha256((directory / "batch.csv").read_bytes()).hexdigest() == csv_hash
+
+
+@pytest.mark.parametrize("sweep", [False, True])
+def test_batch_mean_signal(batch_inputs, sweep):
+    config, data_path = batch_inputs
+    dates = ["2026-09-01", "2026-07-01"] if sweep else ["2026-09-01"]
+    if sweep:
+        _set_sweep_dates(config, dates)
+    with config.open("a", encoding="utf-8") as stream:
+        stream.write("signal: mean\nhorizon: 3\n")
+
+    model_paths = {
+        "AAA": [34, 36, 38],
+        "BBB": [32, 33, 40],
+        "CCC": [30, 31, 32],
+        "DDD": [33, 35, 36],
+        "EEE": [37, 38, 39],
+    }
+    actual_paths = [
+        [33, 34, 35], [33, 34, 40], [31, 32, 33], [34, 35, 36], [41, np.nan, 32],
+    ]
+    first_closes = [32, 28, 35, 30, 33]
+    data = synthetic_data(list(model_paths), seed=42, start="2026-01-01")
+    for day in dates:
+        for symbol, first, actual in zip(model_paths, first_closes, actual_paths):
+            member = data["symbol"].eq(symbol)
+            history = data.loc[member & data["timestamp"].le(day)].tail(20)
+            data.loc[history.index[[0, -1]], "close"] = [first, 32]
+            future = data.loc[member & data["timestamp"].gt(day)].head(3)
+            data.loc[future.index, "close"] = actual
+    data.to_parquet(data_path)
+    config.with_name("universe.yaml").write_text(
+        "market: test\nsymbols:\n"
+        + "".join(f"  - {{symbol: {symbol}, name: {symbol}, type: test}}\n" for symbol in model_paths),
+        encoding="utf-8",
+    )
+
+    class FixedPathAdapter:
+        def predict(self, context):
+            return pd.Series(model_paths[context["symbol"].iat[-1]])
+
+    with patch.object(Catalog, "adapter", return_value=FixedPathAdapter()):
+        directory = _run(config)
+
+    scores = pd.read_csv(directory / "batch.csv")
+    report = (directory / "batch.md").read_text(encoding="utf-8")
+    with (directory / "batch.csv").open(encoding="utf-8", newline="") as stream:
+        incomplete_rows = [row for row in csv.DictReader(stream) if row["symbol"] == "EEE"]
+    assert len(incomplete_rows) == len(dates)
+    assert all(row["signal_actual_pct"] == row["signal_error_pp"] == "" for row in incomplete_rows)
+    assert scores.columns[8:16].tolist() == [
+        "signal_model_pct", "signal_actual_pct", "signal_error_pp",
+        "endpoint_model_pct", "endpoint_actual_pct", "endpoint_error_pp", "drift_endpoint_pct", "drift_signal_pct",
+    ]
+
+    def expected_row(label, daily, prediction, actual, model, drift):
+        paired = daily.dropna(subset=[model, actual, drift])
+        ic = paired[prediction].rank().corr(paired[actual].rank())
+        if abs(ic) >= 1:
+            p = 0.0
+        else:
+            p = 1 - erf(abs(atanh(ic)) * sqrt((len(paired) - 3) / 2))
+        predicted_median = daily[prediction].median()
+        actual_median = daily[actual].median()
+        bias = predicted_median - actual_median
+        return [
+            label, f"{ic:+.2f}", f"{p:.2f}",
+            f"{predicted_median:+.1f}%", f"{actual_median:+.1f}%", f"{bias:+.1f} pp",
+        ]
+
+    for day in dates:
+        daily = scores.loc[scores["date"].eq(day)].set_index("symbol")
+        rising = daily.loc["AAA"]
+        assert rising["signal_model_pct"] == 12.5
+        assert rising["endpoint_model_pct"] == 18.75
+        assert rising["signal_actual_pct"] == 6.25
+        assert rising["signal_error_pp"] == 6.25
+        incomplete = daily.loc["EEE"]
+        assert incomplete["endpoint_actual_pct"] == 0
+        assert incomplete[["signal_actual_pct", "signal_error_pp"]].isna().all()
+        assert pd.notna(incomplete["mae"])
+
+        daily_drift = (32 / 28) ** (1 / 19) - 1
+        prices = 32 * (1 + daily_drift) ** np.arange(1, 4)
+        assert daily.loc["BBB", "drift_signal_pct"] == pytest.approx(100 * (prices.mean() / 32 - 1))
+        assert daily.loc["BBB", "drift_endpoint_pct"] == pytest.approx(100 * (prices[-1] / 32 - 1))
+        for prefix, label, drift in (
+            ("signal", "mean (path)", "drift_signal_pct"), ("endpoint", "endpoint", "drift_endpoint_pct"),
+        ):
+            model, actual = f"{prefix}_model_pct", f"{prefix}_actual_pct"
+            model_row = expected_row(label, daily, model, actual, model, drift)
+            drift_row = expected_row(label, daily, drift, actual, model, drift)
+            if not sweep:
+                assert model_row in _table_rows(report, "Cross-section")
+                assert drift_row in _table_rows(report, "Trailing drift cross-section")
+                if prefix == "signal":
+                    assert f"rank IC {model_row[1]} (n=4, p={model_row[2]})" in report
+            elif prefix == "signal":
+                row = next(row for row in _table_rows(report, "Per date") if row[0] == day)
+                assert row[1] == "5"
+                assert row[2:7] == model_row[1:]
+                assert row[9] == drift_row[1]
 
 
 def test_batch_sweep_reports(batch_inputs):

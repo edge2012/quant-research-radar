@@ -25,8 +25,8 @@ The paper and our CSI 300 evaluation share an A-share index and a ten-day foreca
 
 [Batch guide](BATCH.md) and [src/radar/batch.py](../src/radar/batch.py) define the following measures.
 
-- **Ranking and level** (L85–99, L121–143, L335–339). Each date gets a Spearman correlation between predicted and realised H-day endpoint returns across symbols. Model and drift use the same complete triples. Level bias is median predicted minus median realised return in percentage points (pp).
-- **Path errors** (L66–118). MAE averages absolute close errors over observed steps. A win requires strictly lower MAE. ΔMAE is `100 × (model MAE − baseline MAE) / baseline MAE`, undefined at zero baseline MAE. Flat repeats the reference close. Median-constant compounds to the date's median predicted return. Trailing drift compounds the geometric daily return from the last 20 closes (19 intervals).
+- **Ranking and level** (L85–99, L121–143, L335–339). Each date gets a Spearman correlation between predicted and realised signals across symbols. Batch supports endpoint returns and path-mean returns. Model and drift use the same complete triples. Level bias is median predicted minus median realised return in percentage points (pp).
+- **Path errors** (L66–118). MAE averages absolute close errors over observed steps. A win requires strictly lower MAE. ΔMAE is `100 × (model MAE − baseline MAE) / baseline MAE`, undefined at zero baseline MAE. Flat repeats the reference close. Median-constant compounds to the date's median predicted endpoint return. Trailing drift compounds the geometric daily return from the last 20 closes (19 intervals).
 - **Across dates** (L266–270, L292–300, L357–375). Dates have equal weight. The exact two-sided binomial sign test assumes independent dates with success probability 0.5. It counts positive ICs or paired model ICs strictly above drift IC. Zeros and paired ties remain in the denominator.
 - **Portfolio.** `radar eval` rolls through test windows, ranks stocks, targets equal weights at the next open and deducts costs. It compares with momentum and equal-weight hold ([runner](../src/radar/eval/runner.py#L127-L193), [execution](../src/radar/eval/backtest.py#L70), [costs](../src/radar/eval/costs.py)).
 
@@ -40,7 +40,7 @@ The paper column follows **Investment Simulation Setup**. Local sources include 
 | Universe | CSI 300 and CSI 800 constituents (L2450–2457) | Sweep `universe: configs/universes/a_share.yaml`, 15 selected stocks. Eval uses 300 current CSI 300 constituents |
 | Horizon | H = 10 (L2443) | Both `horizon: 10` |
 | Lookback | 90 daily bars (L2444–2445) | Both `lookback: 128` |
-| Signal construction | `mean(F[1…10])/P − 1` (Eq. 13, L2293–2316, L2446–2449) | Batch `F[10]/P − 1`, actual `100 * (actual[-1] / anchor - 1)` in [batch.py L85–86](../src/radar/batch.py#L85-L86). Eval `path.iloc[-1] / path.iloc[0] - 1` vs realised open-to-open (runner L127–142, L177–178) |
+| Signal construction | `mean(F[1…10])/P − 1` (Eq. 13, L2293–2316, L2446–2449) | Batch defaults to `signal: endpoint` (`F[10]/P − 1`). The wide and monthly sweeps use `signal: mean` (`mean(F[1…10])/P − 1`). Eval `path.iloc[-1] / path.iloc[0] - 1` vs realised open-to-open (runner L127–142, L177–178) |
 | Cross-sections | Every trading day from July 2024 (L2121–2124, L2285–2288). Count (unverified), requires Qlib signal calendar | Sweep 6 monthly dates in `as_of_list`. Eval 27 signals, every 10 trading days |
 | Ranking metric | Sort by expected return, report AER and IR (L2286–2289, L2856–2859) | Per-date Spearman rank IC. Eval also reports Pearson IC and net portfolio metrics |
 | Sampling | 10 paths, T = 0.6, top-p = 0.90 (Table 6 L1929–1935) | Sweep `sample_count: 50`. Eval measured with 1, current config 10 |
@@ -80,7 +80,7 @@ Sources under `.internal/paper/` are `ours-sweep-15x6.md`, `ours-sweep-15x6.csv`
 - **September, 15 symbols.** IC p = 0.16. Median predicted -0.4%, realised -4.4%. Wins and median ΔMAE are flat 5/15 (33%), +11.3% and constant 5/15 (33%), +11.2%. Drift (unverified) would require rescoring with trailing closes.
 - **Separate CSI 300 eval**, 27 signals, 7,993 paired observations. [Findings §§2–3](FINDINGS-kronos-csi300.md) report IC 0.014, RankIC 0.033 and, for that walk-forward portfolio, annualized net return +15.0%, net Sharpe 0.631 and maximum drawdown 24.7%.
 
-**Pending — 100 symbols × 6 dates.** Add the [wide sweep](../configs/batch-a-share-wide-sweep.yaml) ICs, interval and baseline comparisons here in §6.
+**Pending.** The [wide sweep](../configs/batch-a-share-wide-sweep.yaml) spans 100 symbols × 6 dates. The [monthly sweep](../configs/batch-a-share-monthly.yaml) spans 50 symbols × 40 dates and uses `lookback: 90`. Both use `signal: mean`. Add their ICs, intervals and baseline comparisons here in §6.
 
 ## 7. Statistical power
 
