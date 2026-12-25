@@ -9,10 +9,11 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, Field
 
+from radar import panel
 from radar.artifacts import Run, fingerprint
 from radar.catalog import Catalog
 from radar.config import BatchConfig, ForecastConfig, read_config
-from radar.data import read_data
+from radar.data import OHLC, read_data
 from radar.forecast import (
     FORECAST_SEED,
     InsufficientHistory,
@@ -516,7 +517,8 @@ def run_batch(config: BatchConfig, catalog: Catalog, expected: dict | None = Non
     warn_single_sample(config)
     sweep = config.as_of_list is not None
     dates = config.as_of_list if sweep else [config.as_of]
-    _warn_overlaps(dates, config.horizon)
+    if not config.panel_metrics:
+        _warn_overlaps(dates, config.horizon)
     run.config.update(
         universe=catalog.recorded_path(universe_path), dataset_path=catalog.recorded_path(path), version=entry.version,
     )
@@ -548,19 +550,33 @@ def run_batch(config: BatchConfig, catalog: Catalog, expected: dict | None = Non
         entry, weights, config.device, FORECAST_SEED, config.horizon,
         lookback=config.lookback, sample_count=config.sample_count,
     )
+    if config.panel_metrics and not hasattr(adapter, "predict_ohlc"):
+        raise ValueError("Panel metrics require an adapter with OHLC forecasts")
     run.mark("adapter_load", started)
 
     started = perf_counter()
     forecast_settings = {
         key: value for key, value in run.config.items()
-        if key not in {"universe", "as_of", "as_of_list", "trailing", "signal", "min_ic"}
+        if key not in {"universe", "as_of", "as_of_list", "trailing", "signal", "min_ic", "panel_metrics"}
     }
     bars_by_symbol = {symbol: bars for symbol, bars in data.groupby("symbol", sort=False)}
+    sessions = data.index.unique()
+    extra_columns = panel.COLUMNS if config.panel_metrics else []
+    required_history = max(config.lookback, config.trailing, 21)
+    previous_exit = None
     files = {}
     scores_by_date = {}
     skips_by_date = {}
     for day in dates:
         as_of = pd.Timestamp(day)
+        if config.panel_metrics:
+            if as_of not in sessions or (previous_exit is not None and as_of < previous_exit):
+                raise ValueError("Panel dates must be ordered market sessions with disjoint horizons")
+            pos = sessions.get_loc(as_of)
+            future = sessions[pos + 1:pos + 1 + config.horizon]
+            if len(future) != config.horizon:
+                raise ValueError("Incomplete panel horizon")
+            previous_exit = future[-1]
         chart_dir = f"charts/{day}" if sweep else "charts"
         skipped = {}
         rows = []
@@ -570,6 +586,22 @@ def run_batch(config: BatchConfig, catalog: Catalog, expected: dict | None = Non
             bars = bars_by_symbol.get(symbol)
             if bars is None:
                 skipped[symbol] = "No bars in the dataset."
+                continue
+            if config.panel_metrics:
+                history = bars.reindex(sessions[:pos + 1][-required_history:])
+                if len(history) < required_history or history[OHLC].isna().any().any():
+                    skipped[symbol] = "Incomplete panel history."
+                    continue
+                actual = bars.reindex(future)
+                prediction = adapter.predict_ohlc(history.tail(config.lookback), future)
+                metrics = panel.pair_scores(history.close, prediction, actual)
+                anchor = history.close.iat[-1]
+                paths = pd.DataFrame({"Model forecast": prediction.close, "Actual": actual.close,
+                                      "Random walk (flat)": anchor})
+                forecast = SymbolForecast(symbol, as_of, anchor, history.close, paths)
+                score = _score(member, forecast, history.close.tail(config.trailing), config)
+                rows.append({"date": day, **score, **metrics})
+                actual_paths.append(actual.close.to_numpy())
                 continue
             after_signal = bars.loc[bars.index > as_of, "close"]
             if after_signal.count() < 2:
@@ -590,7 +622,7 @@ def run_batch(config: BatchConfig, catalog: Catalog, expected: dict | None = Non
                 symbol, as_of, forecast.chart_history, forecast.future,
                 subtitle=f"{model} · {config.sample_count} samples",
             )
-        scores = pd.DataFrame(rows, columns=[*MEAN_SCORE_COLUMNS, "reference_close"])
+        scores = pd.DataFrame(rows, columns=[*MEAN_SCORE_COLUMNS, "reference_close", *extra_columns])
         _compare_constant(scores, actual_paths, config.horizon)
         scores_by_date[day] = scores
         skips_by_date[day] = skipped
@@ -606,6 +638,9 @@ def run_batch(config: BatchConfig, catalog: Catalog, expected: dict | None = Non
         csv_scores = scores[MEAN_SCORE_COLUMNS].rename(columns={"drift_ic_endpoint_pct": "drift_endpoint_pct"})
     else:
         csv_scores = scores[CSV_COLUMNS]
+    if config.panel_metrics:
+        csv_scores = pd.concat([csv_scores, scores[extra_columns]], axis=1)
+        files["batch.md"] += panel.panel_report(csv_scores)
     files["batch.csv"] = csv_scores.to_csv(index=False)
     run.mark("comparison", started)
     return run.publish_files(files, **hashes, extra=metadata)

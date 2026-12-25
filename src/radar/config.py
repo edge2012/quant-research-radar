@@ -108,6 +108,7 @@ class BatchConfig(Settings):
     as_of_list: list[str] | None = None
     horizon: int = Field(default=10, ge=1)
     lookback: int = Field(default=128, ge=2)
+    panel_metrics: bool = False
     trailing: int = Field(default=20, ge=2)
     signal: Literal["endpoint", "mean"] = "endpoint"
     min_ic: float = Field(default=0.02, ge=0)

@@ -90,7 +90,7 @@ class KronosAdapter(BaseAdapter):
         detail = reason[0] if reason else type(error).__name__
         print(f"Warning: Kronos failed on MPS and switched to CPU. {detail}", file=sys.stderr)
 
-    def _sample(self, context: pd.DataFrame, future: pd.DatetimeIndex) -> pd.Series:
+    def _sample(self, context: pd.DataFrame, future: pd.DatetimeIndex) -> pd.DataFrame:
         self._seed_sampling(self.seed)
         prediction = self._predictor.predict(
             df=context,
@@ -100,10 +100,14 @@ class KronosAdapter(BaseAdapter):
             sample_count=self.sample_count,
             verbose=False,
         )
-        return prediction["close"].set_axis(future)
+        return prediction.set_axis(future)
 
     def predict(self, df: pd.DataFrame) -> pd.Series:
         """Predict future weekday close prices from the last lookback rows."""
+        return self.predict_ohlc(df)["close"]
+
+    def predict_ohlc(self, df: pd.DataFrame, future: pd.DatetimeIndex | None = None) -> pd.DataFrame:
+        """Keep the sampled channels together and use the supplied market calendar."""
         if not isinstance(df.index, pd.DatetimeIndex) or df.empty or df.index.hasnans:
             raise ValueError("Kronos requires nonempty market history indexed by valid timestamps")
         if not df.index.is_monotonic_increasing or not df.index.is_unique:
@@ -115,7 +119,8 @@ class KronosAdapter(BaseAdapter):
         context["volume"] = context["volume"].fillna(0.0) if "volume" in context else 0.0
         if "amount" in context:
             context["amount"] = context["amount"].fillna(0.0)
-        future = pd.bdate_range(context.index[-1] + pd.offsets.BDay(), periods=self.horizon, normalize=False)
+        if future is None:
+            future = pd.bdate_range(context.index[-1] + pd.offsets.BDay(), periods=self.horizon, normalize=False)
 
         with self._sampling_lock:
             try:

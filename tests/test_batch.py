@@ -666,3 +666,25 @@ def test_batch_sweep_records_skips_for_dates_without_scores(batch_inputs):
     assert _table_rows(report, "Pooled")[0][3].endswith("/1")
     assert "- Skipped AAA on 2026-02-02: AAA has fewer than lookback=128 valid bars" in report
     assert "- Skipped AAA on 2026-10-01: Fewer than 2 observed closes" in report
+
+
+def test_panel_sweep_uses_one_ohlc_call_per_pair(batch_inputs, monkeypatch):
+    config, _ = batch_inputs
+    config.write_text(config.read_text().replace("as_of: 2026-09-01",
+                      "as_of_list: [2026-08-18, 2026-09-01]\npanel_metrics: true"))
+    calls = []
+
+    class Fixture:
+        def predict_ohlc(self, history, dates):
+            calls.append((history.index[-1], dates))
+            return pd.DataFrame({key: range(1, 11) for key in batch.OHLC}, index=dates)
+
+    monkeypatch.setattr(Catalog, "adapter", lambda *args, **kwargs: Fixture())
+    directory = _run(config)
+    scores = pd.read_csv(directory / "batch.csv")
+    assert len(scores) == len(calls) == 4
+    assert calls[0][1][-1] == calls[2][0]
+    assert set(batch.panel.COLUMNS) <= set(scores)
+    assert scores["rv_actual_pct"].gt(0).all()
+    assert "## Endpoint accuracy (4 pairs)" in (directory / "batch.md").read_text()
+    assert not (directory / "charts").exists()
