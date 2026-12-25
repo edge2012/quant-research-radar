@@ -1,67 +1,116 @@
 # quant-research-radar
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+We record [what a model’s authors claim](docs/KRONOS-SCOPE.md), test one use at its [specified settings](docs/trials/panel-4market-forecast.md) against the simplest available baselines, and publish [the number that decides](docs/FINDINGS.md). [简体中文](README.zh-CN.md)
 
-> A quantitative research tracker that scans new papers, models, and widely read articles. Models earn a leaderboard entry through evaluation.
+## The result
 
-This repository evaluates advances in quantitative models under a common protocol to identify which models are usable. Every listed model is run and evaluated with transaction costs. The evaluations are for research and do not constitute investment advice.
+**For endpoint returns, predicting no change beat `kronos@small` by 4.65 percentage points of mean absolute error.** Across [1,875 forecasts](docs/trials/panel-4market-forecast-results.md), predicted and realised returns show little linear relationship (pooled r = −0.019).
+
+We measured volatility and path rank correlation on the averaged path. Neither score is comparable to the authors’ per-sample results.
+
+| Use | Baseline | Pooled gain (t) | Floor F | Status |
+|---|---|---:|---:|---|
+| Endpoint return | No change | −4.65pp (−9.35) | 0.43625pp | worse than baseline |
+| Volatility of the averaged path | Trailing 20 sessions | −1.56pp (−9.49) | 0.09723pp | not comparable |
+| Rank correlation of the averaged path | Constant drift | −0.025 RankIC (−0.67) | 0.05907 | not comparable |
+
+*`not comparable` marks measurements of our pipeline. Neither row tests the authors’ claims.*
+
+![Predicted versus realised returns by market. Points cluster around zero with little alignment along the diagonal.](figures/panel-endpoint.svg)
+
+*[Exploratory panel](docs/trials/panel-4market-forecast-results.md) · `kronos@small` · 90 daily bars → 10 sessions · mean of 50 sampled paths · out-of-sample signals 2024-07-01 to 2026-12-08. Each dot is one security on one date. The diagonal marks an exact forecast.*
+
+*[Volatility scatter](figures/panel-volatility.svg) · computed on the averaged path; the authors score per sample, so this is not their volatility metric.*
+
+## How to read a verdict
+
+- **Gain** is baseline error minus pipeline error in percentage points (pp), or pipeline minus baseline for path RankIC and net returns. [Definitions](docs/trials/panel-4market-forecast.md)
+- **F** is the registered minimum effect magnitude. Compare unrounded gains with ±F. [Floor and power](docs/POWER.md)
+- **Status** for comparable forecasts is `clears floor` at ≥ F, `worse than baseline` at ≤ −F, or `inside floor` between them. Use `cannot determine` for insufficient evidence under the [portfolio rule](docs/trials/a-share-ranking-results.md).
+
+## Method
+
+1. Record the authors’ claims and their limits.
+2. Freeze one use, its settings, baselines and thresholds.
+3. Check power and pair outcomes on the same dates.
+4. Score each forecast separately. Use net returns for portfolio decisions.
+5. Preserve the verdict before tuning. [Full intake procedure](docs/MODEL-INTAKE.md)
+
+## Verdicts
+
+[Copy a receipt](docs/FINDINGS.md) · [Four-market forecasts](docs/trials/panel-4market-forecast-results.md) · [Monthly A-share selection](docs/trials/a-share-ranking-results.md)
+
+| Date | Model & weights | Use vs baseline | Gain / floor F | Status | Receipt |
+|---|---|---|---|---|---|
+| 2026-12-26 | `kronos@small` | Endpoint vs no change | −4.65 / 0.43625 pp · t −9.35 | worse than baseline | [Endpoint](docs/FINDINGS.md#endpoint) |
+| 2026-12-26 | `kronos@small` | Volatility vs trailing 20 | −1.56 / 0.09723 pp · t −9.49 | not comparable | [Volatility](docs/FINDINGS.md#volatility) |
+| 2026-12-26 | `kronos@small` | Path vs constant drift | −0.025 / 0.05907 RankIC · t −0.67 | not comparable | [Path](docs/FINDINGS.md#path) |
+| 2026-12-25 | `kronos@small` | A-share top 20 vs full pool | −0.36 / 0.4077 pp net · t −0.66 · 11/30 positive | cannot determine | [Ranking](docs/FINDINGS.md#ranking) |
+
+## Reproduce
+
+From the repository root, use the [pinned Kronos setup](docs/MACBOOK.md) and local [Parquet snapshots](docs/BATCH.md). The [A-share config](configs/panel-a-share.yaml) requires `data/raw/csi300.parquet`. Weights and market snapshots are excluded from Git. These commands assume the default results directory.
+
+```sh
+. .venv/bin/activate
+set -e
+mkdir -p results/panel
+a=$(radar batch --config configs/panel-a-share.yaml)
+cp "results/$a/batch.csv" results/panel/a-share.csv
+hk=$(radar batch --config configs/panel-hk.yaml)
+cp "results/$hk/batch.csv" results/panel/hk.csv
+us=$(radar batch --config configs/panel-us.yaml)
+cp "results/$us/batch.csv" results/panel/us.csv
+crypto=$(radar batch --config configs/panel-crypto.yaml)
+cp "results/$crypto/batch.csv" results/panel/crypto.csv
+radar panel --inputs results/panel/a-share.csv results/panel/hk.csv \
+  results/panel/us.csv results/panel/crypto.csv --out results/panel/scorecard.md
+python scripts/plot_panel_scatter.py results/panel
+```
+
+The [scorecard](src/radar/panel.py) and [figures](scripts/plot_panel_scatter.py) use the same CSVs. See the [results](docs/trials/panel-4market-forecast-results.md) for the month-clustered t calculation and limits on replaying sampled paths.
+
+## What we do not do
+
+- No leaderboard across uses.
+- No accepting or rejecting a model as a whole.
+- No changing thresholds after seeing a result.
+- No substituting a forecast metric for money earned after costs.
+
+## Layout
+
+- [FINDINGS](docs/FINDINGS.md) lists verdicts and receipts.
+- [POWER](docs/POWER.md) derives the detection floor and simulates it.
+- [MODEL-INTAKE](docs/MODEL-INTAKE.md) describes the procedure.
+- [METHODOLOGY](METHODOLOGY.md) covers walk-forward evaluation and costs.
+- [docs/trials/](docs/trials/) pairs registrations with results.
+- [figures/](figures/) contains the panel plots.
+- [scripts/](scripts/) prepares inputs and renders figures.
+- [configs/](configs/) fixes settings and universes.
+- [registry/](registry/) identifies model versions.
+- [models/](models/README.md) defines the adapter contract.
+- [src/radar/](src/radar/) implements scoring, evaluation and serving.
+- `data/raw/` holds local snapshots.
+- `results/` holds run artifacts.
+- [tests/](tests/) checks the pipeline.
 
 ## Why this repository exists
 
-Papers often report RankIC without transaction costs, and demo performance may differ from live performance.
-
-> **Does the model still make money in walk-forward evaluation after transaction costs?**
-
-## Leaderboard
-
-| Model | Version | Paper | Dataset | IC | RankIC | Net Sharpe | Maximum drawdown | Turnover | Finding | Status |
-|---|---|---|---|---|---|---|---|---|---|---|
-| [Kronos](https://github.com/shiyu-coder/Kronos) | small 24.7M | [arXiv](https://arxiv.org/abs/2508.02739) | CSI 300 daily data | Pending | Pending | Pending | Pending | Pending | — | Pending |
-
-State the finding in plain language, for example, “The paper reports +93% RankIC. After costs, net Sharpe is −0.3, so the model is unsuitable.”
+A [path score](docs/trials/panel-4market-forecast.md) measures whether prices move in the predicted order. A [portfolio trial](docs/trials/a-share-ranking.md) asks whether holding the selected names earns more after costs. Each needs its own comparison.
 
 ## Inclusion criteria
 
-Models must meet all of the following criteria.
-
-| Dimension | Criteria |
-|---|---|
-| Task | Financial time-series forecasting from historical prices to future prices, returns, or direction |
-| Availability | Source code and public weights |
-| License | MIT, Apache-2.0, BSD, or GPL (research track for GPL) |
-| Local execution | ≤ 2B parameters and able to run inference or LoRA fine-tuning on Apple Silicon with 48 GB of memory |
-| Publication | Public paper or technical report covering the method, data, and quantitative results |
-| Data | Available evaluation dataset with no obvious look-ahead |
-| Activity | Commit count over the last 90 days. Inactivity is flagged and does not affect eligibility. |
-
-Models without weights, closed API-only models, models that require a cluster, and marketing claims without implementations are excluded.
-
-## Evaluation methodology
-
-See [METHODOLOGY.md](METHODOLOGY.md) for the walk-forward protocol, transaction costs, suspension and price-limit constraints, and comparison against two baselines.
+Screen historical-price forecasting models for public code, weights, a research-compatible licence, a paper or technical report, local execution on Apple Silicon and usable data without obvious look-ahead. [Licence, hardware and activity criteria](https://github.com/edge2012/quant-research-radar/blob/f3b7786b9cc80544d02d648f364fd5e22bbddf40/README.md#inclusion-criteria) · [Evidence example](docs/KRONOS-EVIDENCE.md)
 
 ## Candidate maintenance
 
-An internal process screens candidates. Models must meet the inclusion criteria and complete evaluation to appear on the leaderboard and in `registry/`.
-
-## Repository layout
-
-- `docs/` includes the [model intake procedure](docs/MODEL-INTAKE.md), the [Kronos scope summary](docs/KRONOS-SCOPE.md), the [A-share ranking trial results](docs/trials/a-share-ranking-results.md), and the [four-market forecast results](docs/trials/panel-4market-forecast-results.md).
-- `registry/` holds admission records and evidence for each weights version.
-- `models/` documents the shared input and output contract for model adapters.
-- `eval/` covers windows, order execution, costs, and metrics.
-- `data/` holds data snapshots and checksums.
-- `configs/` holds frozen experiment configurations.
-- `results/` holds predictions, orders, net asset values, and reports by run ID.
-- `tests/` covers leakage, delistings, and order execution regressions.
+Track weights in the [registry](registry/models.yaml) and evaluate each use through [model intake](docs/MODEL-INTAKE.md).
 
 ## Disclaimer
 
-For research and evaluation only. The results do not constitute investment advice. Verify permissions separately before redistributing data.
+For research only. This is not investment advice. Check redistribution rights before sharing data.
 
 ## Running the service
-
-Create a Python 3.11 environment in the project root and install the core dependencies.
 
 ```sh
 uv venv
@@ -70,20 +119,7 @@ uv pip install -e .
 radar serve
 ```
 
-The service listens on `127.0.0.1:8000` by default. Agents can call the following endpoints. The API definitions are available at `/docs`.
-
-```sh
-curl http://127.0.0.1:8000/v1/models
-curl -X POST http://127.0.0.1:8000/v1/predict \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"mock","version":"v1","symbols":["600000.SH","000001.SZ"],"timeframe":"1d","lookback":128,"horizon":6}'
-```
-
-`GET /v1/health` reports service liveness and the number of registered model versions. `POST /v1/predict` returns a `run_id`, future price paths, and input hashes, and writes artifacts to the results directory. Mock uses fixed-seed synthetic daily bars by default. Set `RADAR_DATASET_PATH` to a server-side market data snapshot. Use `RADAR_PROJECT_ROOT` and `RADAR_RESULTS_DIR` to set the project and results directories.
-
-Deploy one service process per results directory for the asynchronous fine-tuning queue. For access from another host, run `radar serve --host 0.0.0.0` and provide access through a controlled network. `radar scan` checks the local registry, published fine-tuned versions, and weight files.
-
-Kronos small uses local upstream source code and frozen model and tokenizer snapshots. See the [MacBook guide](docs/MACBOOK.md) for setup, sample data, evaluation, and result transfer.
+Open [local API docs](http://127.0.0.1:8000/docs) for [endpoints and request formats](src/radar/serving/api.py).
 
 ## See a forecast
 
@@ -91,35 +127,17 @@ Kronos small uses local upstream source code and frozen model and tokenizer snap
 uv run radar forecast --config configs/forecast-600519-small.yaml
 ```
 
-Open `results/<run_id>/forecast.svg` to see the model forecast, realized closes, and flat random-walk baseline alongside the price history. `forecast.md` shows daily closes and deviations. `run.json` records the inputs for `reproduce.sh`.
-
-Use the comparison to see how a model behaved on one selected path. [Forecast guide and base preset](docs/FORECAST.md)
+Open `results/<run_id>/forecast.svg`. [Forecast guide](docs/FORECAST.md)
 
 ## Reproduction
 
 ```sh
-radar eval --config configs/mock.yaml
-./results/<run_id>/reproduce.sh
+run_id=$(radar eval --config configs/mock.yaml)
+bash "results/$run_id/reproduce.sh"
 ```
 
-Run these commands from the project root in the activated environment. Replace `<run_id>` with the ID printed by the first command. The script reads `run.json` from the same directory, validates the source, data, and input weights, and writes a new run directory. Use the original source code, local market data, and weights, and restore dependency versions from `env.txt`. The manifest records the Git commit, the hash of the source used for the run, the environment file hash, the device, and timings. Keep a copy of the source for runs made with uncommitted changes. Walk-forward evaluation uses frozen weights, and training and validation keep samples whose labels settle within their respective windows. Predictions, orders, and daily net asset values are stored in Parquet. The `report.md` file summarizes the leaderboard, baselines, stress scenarios, and sample sizes.
-
-Market data snapshots use daily Parquet. Each row is uniquely identified by `symbol` and `timestamp` and contains unadjusted `open`, `high`, `low`, and `close` prices. Evaluation also requires daily traded value in `amount` and boolean fields `in_universe`, `suspended`, `limit_up`, and `limit_down`. Record membership and trading status as known on each date. Cash dividends (`dividend`) and delisting settlements (`settlement`) are per-share amounts. The `delisted` flag marks the settlement date. Omitted dividends default to zero. Missing delisting settlements are booked at zero and counted. The trading calendar is the union of market data dates for the requested symbols. The snapshot must cover the target market's trading dates and delisting events. The portfolio only covers configured symbols. The sample YAML uses ten stocks for a pipeline check, with Mock selecting the top three each time.
+Keep the source, local data, weights and environment recorded in [run artifacts](src/radar/artifacts.py).
 
 ## Fine-tuning
 
-Prepare local daily market data in Parquet and the following YAML, then run `radar finetune --config finetune.yaml`. Mock fits drift and volatility from historical log returns computed per symbol.
-
-```yaml
-model: mock
-version: v1
-dataset_path: data/raw/training.parquet
-config:
-  device: cpu
-  seed: 42
-  min_volatility: 0.0001
-```
-
-Send the same fields as JSON to `POST /v1/finetune` to use the HTTP API. The server resolves the data path, which must be under `RADAR_DATA_ROOT`. It defaults to the project's `data/` directory. The service returns a `job_id`. Poll `GET /v1/jobs/{job_id}` for the status (`queued`, `running`, `succeeded`, or `failed`), progress, run ID, and error details. A service restart marks unfinished jobs as failed. These jobs can be resubmitted.
-
-After completion, `results/<run_id>/` contains the seven standard files and `weights/mock.json`. Fine-tuning results record the training sample count, parameters, and weights checksum. The predictions, trades, and net asset value tables are empty for training runs. The new weights appear as `mock@<run_id>` in `/v1/models`. Use the run ID as the `version` in a prediction request. Any evaluation of that version must start testing after the last date in its training data.
+Run `radar finetune --config finetune.yaml` with a local [training configuration](src/radar/config.py). Evaluate the new version only after its training window. [Rules for fresh trials](docs/MODEL-INTAKE.md)

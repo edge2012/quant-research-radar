@@ -2,25 +2,35 @@
 
 [简体中文](panel-4market-forecast-results.zh-CN.md) · [Frozen registration](panel-4market-forecast.md)
 
+## Correction (2026-12-26)
+
+We computed realised volatility and path rank correlation on the single price path returned by `predict_ohlc`, the mean of 50 sampled paths. The authors score individual samples, computing IC and RankIC against the true series for each sample. **The volatility and path cells measure our pipeline. Neither tests the authors’ claims.**
+
+Realised volatility (RV) is the L2 norm of step log-returns. By convexity, the norm of the mean return vector cannot exceed the mean of the norms. We averaged prices before taking logs, so the inequality alone gives no bound for this pipeline. In a separate mechanism check with 50 independent noisy paths, mean per-path RV was 4.78% and RV of the averaged path was 0.85% (−82%). Averaging can also straighten the path, leaving overall drift to dominate the ranks.
+
+**The endpoint verdict is unaffected.** The H-step return of the mean predicted path is the authors’ [investment signal](../KRONOS-SCOPE.md) and exactly what the [ranking trial](a-share-ranking-results.md) used.
+
 ## 1. Registered outcome per dimension
 
-**Reject advancement for endpoint and volatility. Cannot determine for path.** The pooled endpoint and volatility losses exceed their respective floors, and both upper interval limits are negative. The pooled path interval spans zero. Only the pool decides advancement.
+**Registered outcome: reject advancement for endpoint.** The pooled endpoint loss exceeds its floor and the upper interval limit is negative. Volatility and path were scored on the averaged path, so neither yields a verdict on the authors’ per-sample claims. Only the pool decides advancement.
 
-Each cell gives **mean gain / registered floor F · effect-size verdict**. Positive gain favours the model. The approved smaller panel retained the original floors. A gain ≥ F clears floor, a gain ≤ −F is worse than baseline, and all other gains are inside floor. Decisions use unrounded gains.
+Each cell gives **mean gain / registered floor F · effect-size verdict**. Positive gain favours the pipeline. The approved smaller panel retained the original floors. A gain ≥ F clears floor, a gain ≤ −F is worse than baseline, and all other gains are inside floor. Decisions use unrounded gains.
 
-| Market | Endpoint | Path | Volatility |
+| Market | Endpoint | Path† | Volatility† |
 | --- | ---: | ---: | ---: |
-| A shares | -2.782 / 0.55980 · worse than baseline | +0.011 / 0.08284 · inside floor | -1.468 / 0.14980 · worse than baseline |
-| Hong Kong | -3.860 / 0.98808 · worse than baseline | -0.008 / 0.13615 · inside floor | -1.840 / 0.19501 · worse than baseline |
-| United States | -6.556 / 0.64127 · worse than baseline | -0.012 / 0.20350 · inside floor | -1.324 / 0.37123 · worse than baseline |
-| Crypto | -8.369 / 1.16896 · worse than baseline | -0.140 / 0.16515 · inside floor | -1.770 / 0.48017 · worse than baseline |
-| Pooled | -4.654 / 0.43625 · worse than baseline | -0.025 / 0.05907 · inside floor | -1.562 / 0.09723 · worse than baseline |
+| A shares | -2.782 / 0.55980 · worse than baseline | +0.011 / 0.08284 · inside floor† | -1.468 / 0.14980 · pipeline worse than baseline† |
+| Hong Kong | -3.860 / 0.98808 · worse than baseline | -0.008 / 0.13615 · inside floor† | -1.840 / 0.19501 · pipeline worse than baseline† |
+| United States | -6.556 / 0.64127 · worse than baseline | -0.012 / 0.20350 · inside floor† | -1.324 / 0.37123 · pipeline worse than baseline† |
+| Crypto | -8.369 / 1.16896 · worse than baseline | -0.140 / 0.16515 · inside floor† | -1.770 / 0.48017 · pipeline worse than baseline† |
+| Pooled | -4.654 / 0.43625 · worse than baseline | -0.025 / 0.05907 · inside floor† | -1.562 / 0.09723 · pipeline worse than baseline† |
+
+† Path and volatility are **not comparable to the authors' metric**. In these two columns, `inside floor` and `pipeline worse than baseline` describe only the averaged-path pipeline.
 
 The registration first returns *cannot determine* for unexpected missing pairs, invalid inference, undefined t or |gain| < F. Otherwise advancement requires pooled t ≥ 2 and positive gains in every market. Endpoint must also beat drift in the pool and each market. Other outcomes reject advancement.
 
-The upper limit is below zero in every market for endpoint against both baselines and for volatility against trailing. This rules out a positive mean gain under the registered interval criterion. Crypto path also has a negative upper limit, but its loss stays inside F. The other market path intervals include zero. An inside-floor result does not establish equivalence.
+The upper limit is below zero in every market for endpoint against both baselines and for averaged-path volatility against trailing. This rules out a positive mean gain under the registered interval criterion. Crypto path also has a negative upper limit, but its loss stays inside F. The other market path intervals include zero. An inside-floor result does not establish equivalence.
 
-The tables show mean absolute error (MAE) in percentage points (pp) for endpoint and volatility, and mean RankIC for path. Error gains subtract model error from baseline error. For each pair, RankIC averages the correlations of predicted and actual step ranks across open, high, low and close. Path gain subtracts drift RankIC from model RankIC. All paths are matched. Wins count strictly positive gains.
+The tables show mean absolute error (MAE) in percentage points (pp) for endpoint and volatility, and mean RankIC for path. Error gains subtract pipeline error from baseline error. For each pair, RankIC averages the correlations of averaged-path and actual step ranks across open, high, low and close. Path gain subtracts drift RankIC from averaged-path RankIC. All paths are matched. Wins count strictly positive gains.
 
 ### Endpoint vs zero return
 
@@ -34,7 +44,7 @@ The tables show mean absolute error (MAE) in percentage points (pp) for endpoint
 
 ### Path vs constant drift
 
-| Market | Model | Baseline | Gain | SE | t | Gain ± 2 SE | Wins |
+| Market | Averaged path | Baseline | Gain | SE | t | Gain ± 2 SE | Wins |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | A shares | -0.00949 | -0.02084 | +0.011 | 0.04949 | +0.23 | [-0.088, +0.110] | 50.1% |
 | Hong Kong | -0.00686 | 0.00142 | -0.008 | 0.09400 | -0.09 | [-0.196, +0.180] | 50.2% |
@@ -44,7 +54,7 @@ The tables show mean absolute error (MAE) in percentage points (pp) for endpoint
 
 ### Volatility vs trailing 20
 
-| Market | Model | Baseline | Gain | SE | t | Gain ± 2 SE | Wins |
+| Market | Averaged path | Baseline | Gain | SE | t | Gain ± 2 SE | Wins |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | A shares | 3.81471 | 2.34701 | -1.468 | 0.24370 | -6.02 | [-1.955, -0.980] | 24.9% |
 | Hong Kong | 4.22655 | 2.38687 | -1.840 | 0.23509 | -7.83 | [-2.310, -1.369] | 23.6% |
@@ -62,20 +72,22 @@ The tables show mean absolute error (MAE) in percentage points (pp) for endpoint
 | Crypto | 15.57628 | 8.27352 | -7.303 | 1.66623 | -4.38 | [-10.635, -3.970] | 31.7% |
 | Pooled | 10.31426 | 6.96600 | -3.348 | 0.52708 | -6.35 | [-4.402, -2.294] | 42.5% |
 
-## 2. Why the endpoint and volatility verdicts are not measurement artifacts
+## 2. Endpoint direction and the limits of volatility rescaling
 
-Median forecast volatility falls below both observed and trailing volatility in every market. We multiplied each forecast by the market’s sample SD(actual) / SD(model), using the test outcomes themselves. This matches dispersion and leaves the mean unconstrained. Even with that information, scaled MAE exceeds trailing MAE everywhere. Medians are percentages and MAEs are in pp. Each Spearman ρ compares the indicated series with actual volatility.
+Median RV of the averaged path falls below both observed and trailing volatility in every market. We multiplied each averaged-path RV by the market’s sample SD(actual) / SD(averaged-path RV), using the test outcomes themselves. This matches dispersion and leaves the mean unconstrained. Even with that information, scaled MAE exceeds trailing MAE everywhere. Medians are percentages and MAEs are in pp. Each Spearman ρ compares the indicated series with actual volatility.
 
-| Market | Model median | Actual median | Trailing median | Multiplier | Scaled MAE | Trailing MAE | Model ρ | Trailing ρ |
+| Market | Averaged-path median | Actual median | Trailing median | Multiplier | Scaled MAE | Trailing MAE | Averaged-path ρ | Trailing ρ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | A shares | 1.89 | 5.22 | 5.43 | 1.400 | 3.37 | 2.35 | 0.56 | 0.67 |
 | Hong Kong | 2.38 | 6.44 | 6.69 | 0.941 | 4.28 | 2.39 | 0.47 | 0.66 |
 | United States | 2.61 | 5.54 | 5.78 | 0.651 | 4.47 | 2.98 | 0.20 | 0.44 |
 | Crypto | 3.89 | 8.44 | 8.63 | 0.949 | 5.31 | 3.49 | 0.29 | 0.47 |
 
-The model carries some volatility information, but trailing volatility ranks outcomes better in every market. For endpoint returns, Spearman ρ is near zero in equities and negative in crypto. Sign agreement counts negative, zero and positive separately. Pearson r compares the model with actuals.
+Trailing volatility ranks actual volatility better than averaged-path RV in every market. Matching dispersion cannot recover the individual moves lost through averaging. A constant multiplier therefore cannot turn our RV into the authors’ per-sample quantity. **The volatility question remains open.**
 
-| Market | Endpoint ρ | Sign agreement | Endpoint r | Volatility r |
+For endpoint returns, Spearman ρ is near zero in equities and negative in crypto. Sign agreement counts negative, zero and positive separately. Pearson r compares each series with actuals.
+
+| Market | Endpoint ρ | Sign agreement | Endpoint r | Averaged-path RV r |
 | --- | ---: | ---: | ---: | ---: |
 | A shares | +0.031 | 49.8% | +0.018 | +0.470 |
 | Hong Kong | +0.015 | 48.2% | +0.022 | +0.422 |
@@ -83,7 +95,7 @@ The model carries some volatility information, but trailing volatility ranks out
 | Crypto | -0.116 | 47.2% | -0.099 | +0.298 |
 | Pooled | -0.012 | 49.4% | -0.019 | +0.392 |
 
-A positive multiplier preserves ranks and signs. It cannot repair those information gaps. The scale test addresses this specific correction, leaving other calibration methods untested.
+A positive multiplier leaves endpoint ranks and signs unchanged. The volatility scale test did not assess other calibration methods.
 
 ## 3. Scope of the claim
 
@@ -99,7 +111,7 @@ The test excludes mini, base and large weights, intraday bars, the paper’s dai
 
 ## 5. What this does and does not decide
 
-For this configuration and panel, zero return and drift beat the model on endpoint MAE, and trailing volatility beats it on volatility MAE. The pooled evidence leaves path superiority unresolved. These comparisons do not decide whether fine-tuning, larger weights or intraday data would help, or how the model fares against the paper’s competitors.
+For this configuration and panel, zero return and drift beat the model on endpoint MAE. **The volatility question remains open.** Trailing volatility beat the RV of our averaged path. The panel also leaves the authors’ per-sample path RankIC untested. These comparisons do not decide whether fine-tuning, larger weights or intraday data would help, or how the model fares against the paper’s competitors.
 
 ## 6. Reproduction
 

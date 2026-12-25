@@ -1,70 +1,116 @@
 # quant-research-radar
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+我们记录[模型作者的主张](docs/KRONOS-SCOPE.zh-CN.md)，按[具体配置](docs/trials/panel-4market-forecast.zh-CN.md)逐项检验用途，与最简单的可用基准比较，并公布[决定结论的数字](docs/FINDINGS.zh-CN.md)。[English](README.md)
 
-> 量化研究的雷达：扫描新论文、新模型、高热文章，**实测能用的才上榜**。
+## 结果
 
-这个仓库只做一件事：把「量化模型层面的进展」扫一遍，用同一套口径实测，告诉你哪个真能用。
+**预测终点收益时，假设价格不变，平均绝对误差比 `kronos@small` 低 4.65 个百分点。** [1,875 次预测](docs/trials/panel-4market-forecast-results.zh-CN.md)中，预测收益与实际收益几乎没有线性关系（合并 r = −0.019）。
 
-- **不是**资源大全，**不是**论文推荐——上榜的模型都得跑过、测过、加了交易成本。
-- 评测是研究行为，**不构成投资建议**。
+我们在平均路径上计算波动率和路径秩相关，两项结果均无法与作者逐条采样路径的评分直接比较。
 
-## 为什么会有这个仓库
+| 用途 | 基准 | 合并增益（t） | 门槛 F | 状态 |
+|---|---|---:|---:|---|
+| 终点收益 | 价格不变 | −4.65pp (−9.35) | 0.43625pp | worse than baseline |
+| 平均路径的波动率 | 过去 20 期估计 | −1.56pp (−9.49) | 0.09723pp | not comparable |
+| 平均路径的秩相关 | 恒定漂移 | −0.025 RankIC (−0.67) | 0.05907 | not comparable |
 
-论文报 RankIC，不报交易成本；demo 好看，实盘不一定。这里的判据只有一条：
+*`not comparable` 表示数字只反映本流程的表现，两行均未检验作者的主张。*
 
-> **加了成本、滚了 walk-forward 之后，还能不能赚钱。**
+![各市场预测收益与实际收益。散点集中在零附近，鲜有沿对角线分布的趋势。](figures/panel-endpoint.svg)
 
-## 榜单
+*[探索性面板](docs/trials/panel-4market-forecast-results.zh-CN.md) · `kronos@small` · 回看 90 根日线，预测 10 期 · 取 50 条采样路径的均值 · 样本外信号日为 2024-07-01 至 2026-12-08。每点代表某只证券在某日的一次预测。对角线表示预测与实际相等。*
 
-| 模型 | 版本 | 论文 | 数据集 | IC | RankIC | 净 Sharpe | 最大回撤 | 换手 | 结论 | 状态 |
-|---|---|---|---|---|---|---|---|---|---|---|
-| [Kronos](https://github.com/shiyu-coder/Kronos) | small 24.7M | [arXiv](https://arxiv.org/abs/2508.02739) | 沪深300 日频 | 待测 | 待测 | 待测 | 待测 | 待测 | — | 待测 |
+*[波动率散点图](figures/panel-volatility.svg) · 本图按平均路径计算。作者逐条采样路径评分，因此图中波动率与作者的指标不同。*
 
-「结论」写人话，比如「论文报 +93% RankIC，加成本后净 Sharpe −0.3，不值得」。
+## 如何读结论
 
-## 收录标准
+- **增益**按基准误差减本流程误差计算，单位为百分点（pp）。路径 RankIC 和净收益按本流程得分减基准计算。[定义](docs/trials/panel-4market-forecast.zh-CN.md)
+- **F** 是登记的最小效应幅度。用未舍入的增益与 ±F 比较。[门槛与功效](docs/POWER.zh-CN.md)
+- **状态**对可比的预测按增益划分，≥ F 为 `clears floor`，≤ −F 为 `worse than baseline`，两者之间为 `inside floor`。[组合规则](docs/trials/a-share-ranking-results.zh-CN.md)下证据不足时为 `cannot determine`。
 
-必须**同时**满足：
+## 方法
 
-| 维度 | 判据 |
-|---|---|
-| 任务 | 金融时序预测（输入历史价格，输出未来价格 / 收益 / 方向） |
-| 开放 | 有源码 + 有公开权重（只给 API 的不算） |
-| 许可 | MIT / Apache-2.0 / BSD / GPL（GPL 标研究轨） |
-| 本地 | 参数 ≤ 2B，48GB Apple Silicon 能跑推理或 LoRA 微调 |
-| 文献 | 有公开论文 / 技术报告（方法 + 数据 + 量化结果） |
-| 数据 | 评测集可获取，无明显 look-ahead |
-| 活跃度 | 近 90 天提交数（停更只标注，不排除） |
+1. 记录作者的主张及适用范围。
+2. 固定一项用途及其配置、基准和门槛。
+3. 检查检验功效，按相同日期配对比较。
+4. 各预测维度分别评分。组合决策使用净收益。
+5. 调参前保留原结论。[完整准入流程](docs/MODEL-INTAKE.zh-CN.md)
 
-**明确排除**：无权重、仅闭源 API、需集群、纯营销无实现。
+## 结论
 
-## 评测方法
+[复制凭据](docs/FINDINGS.zh-CN.md) · [四市场预测](docs/trials/panel-4market-forecast-results.zh-CN.md) · [A 股月度选股](docs/trials/a-share-ranking-results.zh-CN.md)
 
-见 [METHODOLOGY.md](METHODOLOGY.zh-CN.md)。一句话：walk-forward + 交易成本 + 停牌/涨跌停约束 + 双基线对照。
+| 日期 | 模型与权重 | 用途与基准 | 增益 / 门槛 F | 状态 | 凭据 |
+|---|---|---|---|---|---|
+| 2026-12-26 | `kronos@small` | 终点收益与价格不变 | −4.65 / 0.43625 pp · t −9.35 | worse than baseline | [终点](docs/FINDINGS.zh-CN.md#endpoint) |
+| 2026-12-26 | `kronos@small` | 波动率与过去 20 期估计 | −1.56 / 0.09723 pp · t −9.49 | not comparable | [波动率](docs/FINDINGS.zh-CN.md#volatility) |
+| 2026-12-26 | `kronos@small` | 路径与恒定漂移 | −0.025 / 0.05907 RankIC · t −0.67 | not comparable | [路径](docs/FINDINGS.zh-CN.md#path) |
+| 2026-12-25 | `kronos@small` | A 股前 20 名与全池等权 | 净超额 −0.36 / 0.4077 pp · t −0.66 · 11/30 为正 | cannot determine | [排名](docs/FINDINGS.zh-CN.md#ranking) |
 
-## 候选维护
+## 复算面板
 
-候选由内部流程筛选；只有**通过收录标准并完成评测**的模型，才会出现在榜单和 `registry/` 里。
+在仓库根目录使用[固定版本的 Kronos 环境](docs/MACBOOK.zh-CN.md)和本地 [Parquet 快照](docs/BATCH.zh-CN.md)。[A 股配置](configs/panel-a-share.yaml)需要 `data/raw/csi300.parquet`。Git 不包含权重和行情快照。以下命令使用默认结果目录。
+
+```sh
+. .venv/bin/activate
+set -e
+mkdir -p results/panel
+a=$(radar batch --config configs/panel-a-share.yaml)
+cp "results/$a/batch.csv" results/panel/a-share.csv
+hk=$(radar batch --config configs/panel-hk.yaml)
+cp "results/$hk/batch.csv" results/panel/hk.csv
+us=$(radar batch --config configs/panel-us.yaml)
+cp "results/$us/batch.csv" results/panel/us.csv
+crypto=$(radar batch --config configs/panel-crypto.yaml)
+cp "results/$crypto/batch.csv" results/panel/crypto.csv
+radar panel --inputs results/panel/a-share.csv results/panel/hk.csv \
+  results/panel/us.csv results/panel/crypto.csv --out results/panel/scorecard.md
+python scripts/plot_panel_scatter.py results/panel
+```
+
+[评分表](src/radar/panel.py)和[图表](scripts/plot_panel_scatter.py)读取相同的 CSV。[结果文档](docs/trials/panel-4market-forecast-results.zh-CN.md)说明了按月聚类的 t 值算法及采样路径的复现限制。
+
+## 我们不做什么
+
+- 不跨用途排名。
+- 不对模型整体作取舍。
+- 不看完结果再改门槛。
+- 不用预测指标代替扣费后的实际收益。
 
 ## 目录
 
-- `docs/` — [模型引入流程](docs/MODEL-INTAKE.zh-CN.md)、[Kronos 范围摘要](docs/KRONOS-SCOPE.zh-CN.md)、[A 股排序试验结果](docs/trials/a-share-ranking-results.zh-CN.md)和[四市场预测试验结果](docs/trials/panel-4market-forecast-results.zh-CN.md)
-- `registry/` — 每个权重版本的准入记录与证据
-- `models/` — 模型 adapter（统一输入输出契约）
-- `eval/` — 切窗、撮合、成本、指标
-- `data/` — 数据快照与校验
-- `configs/` — 冻结的实验配置
-- `results/` — 按运行 ID 存预测、订单、净值、报告
-- `tests/` — 泄漏 / 退市 / 成交回归测试
+- [FINDINGS](docs/FINDINGS.zh-CN.md) 汇总结论与凭据。
+- [POWER](docs/POWER.zh-CN.md) 推导检测门槛并用模拟验证。
+- [MODEL-INTAKE](docs/MODEL-INTAKE.zh-CN.md) 说明准入流程。
+- [METHODOLOGY](METHODOLOGY.zh-CN.md) 说明滚动评测与成本。
+- [docs/trials/](docs/trials/) 存放登记文件及对应结果。
+- [figures/](figures/) 存放面板图。
+- [scripts/](scripts/) 包含数据准备与绘图脚本。
+- [configs/](configs/) 固定参数和标的池。
+- [registry/](registry/) 标识模型版本。
+- [models/](models/README.zh-CN.md) 定义适配器接口。
+- [src/radar/](src/radar/) 实现评分、评测与服务。
+- `data/raw/` 存放本地快照。
+- `results/` 存放运行产物。
+- [tests/](tests/) 验证评测流程。
 
-## 免责
+## 为什么会有这个仓库
 
-仅供研究与评测，不构成投资建议。数据再分发需另审授权。
+[路径得分](docs/trials/panel-4market-forecast.zh-CN.md)衡量各期价格的排序是否符合预测。[组合试验](docs/trials/a-share-ranking.zh-CN.md)检验持有所选股票扣费后能否多赚钱。两者各有比较基准。
 
-## 服务级
+## 纳入标准
 
-在项目根目录创建 Python 3.11 环境并安装核心依赖。
+筛选基于历史价格的预测模型，要求公开代码和权重、许可允许研究、有论文或技术报告、可在 Apple Silicon 本地运行，且有无明显前视偏差的可用数据。[许可、硬件和活跃度标准](https://github.com/edge2012/quant-research-radar/blob/f3b7786b9cc80544d02d648f364fd5e22bbddf40/README.zh-CN.md#收录标准) · [证据示例](docs/KRONOS-EVIDENCE.zh-CN.md)
+
+## 候选维护
+
+在[注册表](registry/models.yaml)中跟踪权重，按[模型准入流程](docs/MODEL-INTAKE.zh-CN.md)逐项检验用途。
+
+## 免责声明
+
+仅供研究，不构成投资建议。分享数据前请核对再分发权限。
+
+## 启动服务
 
 ```sh
 uv venv
@@ -73,56 +119,25 @@ uv pip install -e .
 radar serve
 ```
 
-服务默认监听 `127.0.0.1:8000`。另一个 Agent 可调用以下接口，接口定义见 `/docs`。
+在[本地 API 文档](http://127.0.0.1:8000/docs)查看[接口与请求格式](src/radar/serving/api.py)。
 
-```sh
-curl http://127.0.0.1:8000/v1/models
-curl -X POST http://127.0.0.1:8000/v1/predict \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"mock","version":"v1","symbols":["600000.SH","000001.SZ"],"timeframe":"1d","lookback":128,"horizon":6}'
-```
-
-`GET /v1/health` 返回存活状态和登记的模型版本数。`POST /v1/predict` 返回 `run_id`、未来价格路径和输入摘要，并写入结果目录。Mock 默认使用固定种子的合成日线。通过 `RADAR_DATASET_PATH` 指定服务端行情快照，通过 `RADAR_PROJECT_ROOT` 和 `RADAR_RESULTS_DIR` 指定项目和产物目录。
-
-异步微调队列按每个结果目录一个服务进程部署。需要跨主机调用时，可用 `radar serve --host 0.0.0.0` 并通过受控网络提供访问。`radar scan` 检查本地注册表、已发布的微调版本和权重文件。
-
-Kronos small 使用本地上游源码和冻结的模型、分词器快照。MacBook 安装、样例数据、评测及结果回传见 [MacBook 操作手册](docs/MACBOOK.zh-CN.md)。
-
-## 感知模型能力
+## 查看单次预测
 
 ```sh
 uv run radar forecast --config configs/forecast-600519-small.yaml
 ```
 
-打开 `results/<run_id>/forecast.svg`，并列查看模型预测、实际收盘和恒定的随机游走基线，以及信号日前的价格历史。用 `forecast.md` 查看逐日收盘和偏差。`run.json` 记录了 `reproduce.sh` 所需的运行输入。
+打开 `results/<run_id>/forecast.svg`。[预测指南](docs/FORECAST.zh-CN.md)
 
-这次对照仅用于直观感知模型在所选路径上的表现。[预测指南与 base 预设](docs/FORECAST.zh-CN.md)
-
-## 复现
+## 复现单次运行
 
 ```sh
-radar eval --config configs/mock.yaml
-./results/<run_id>/reproduce.sh
+run_id=$(radar eval --config configs/mock.yaml)
+bash "results/$run_id/reproduce.sh"
 ```
 
-从项目根目录、在已激活环境中执行，并将 `<run_id>` 换成前一条命令返回的 ID。脚本读取同目录的 `run.json`，校验运行源码、数据和输入权重，再写入新的运行目录。复现时使用原来的源码和本地行情、权重文件，并按 `env.txt` 恢复依赖版本。清单记录 Git 提交、实际运行源码摘要、环境文件摘要、设备和耗时。含未提交改动的实验也需要保留对应源码。滚动评测使用冻结权重，训练与验证切窗保留各自可结算的样本边界。预测、订单、日净值均为 Parquet，`report.md` 汇总榜单、基线、压力情景和样本量。
-
-行情快照使用日频 Parquet，每行以 `symbol` 和 `timestamp` 唯一定位，包含未复权的 `open`、`high`、`low`、`close`。评测额外要求当日成交额 `amount` 和布尔字段 `in_universe`、`suspended`、`limit_up`、`limit_down`。成分和交易状态应按当日可知值记录。现金分红 `dividend` 和清偿额 `settlement` 使用每股金额，`delisted` 标明结算日。缺省分红按零处理，缺失退市清偿按零入账并计数。交易日历取请求标的行情日期并集，快照需覆盖目标市场交易日及退市事件。组合仅覆盖配置内的标的，样例 YAML 中列出的十只股票用于演练，Mock 每次选前三名。
+保留[运行记录](src/radar/artifacts.py)所对应的源码、本地数据、权重和环境。
 
 ## 微调
 
-准备本地日线 Parquet 和以下 YAML，再执行 `radar finetune --config finetune.yaml`。Mock 从按标的计算的历史对数收益拟合漂移和波动率。
-
-```yaml
-model: mock
-version: v1
-dataset_path: data/raw/training.parquet
-config:
-  device: cpu
-  seed: 42
-  min_volatility: 0.0001
-```
-
-HTTP 调用可向 `POST /v1/finetune` 发送相同字段的 JSON。数据路径由服务端解析，须位于 `RADAR_DATA_ROOT` 内，默认为项目的 `data/`。服务返回 `job_id`，可轮询 `GET /v1/jobs/{job_id}` 获取 `queued`、`running`、`succeeded` 或 `failed`，以及进度、运行 ID 和错误信息。服务重启后，未完成任务标记为失败，可重新提交。
-
-完成后，`results/<run_id>/` 保存七个标准文件和 `weights/mock.json`。微调结果记录训练样本数、参数和权重校验值。训练操作的预测、成交和净值表为空。新权重以 `mock@<run_id>` 出现在 `/v1/models` 中，可将该运行 ID 作为预测请求的 `version`。评测该版本时，测试起日须晚于训练数据末日。
+使用本地[训练配置](src/radar/config.py)运行 `radar finetune --config finetune.yaml`。新版本仅在训练窗口结束后评测。[新试验规则](docs/MODEL-INTAKE.zh-CN.md)
