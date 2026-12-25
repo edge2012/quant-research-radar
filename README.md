@@ -46,7 +46,7 @@ An internal process screens candidates. Models must meet the inclusion criteria 
 
 ## Repository layout
 
-- `docs/` includes the [model intake procedure](docs/MODEL-INTAKE.md), the [Kronos scope summary](docs/KRONOS-SCOPE.md), and the [A-share ranking trial results](docs/trials/a-share-ranking-results.md).
+- `docs/` includes the [model intake procedure](docs/MODEL-INTAKE.md), the [Kronos scope summary](docs/KRONOS-SCOPE.md), the [A-share ranking trial results](docs/trials/a-share-ranking-results.md), and the [four-market forecast results](docs/trials/panel-4market-forecast-results.md).
 - `registry/` holds admission records and evidence for each weights version.
 - `models/` documents the shared input and output contract for model adapters.
 - `eval/` covers windows, order execution, costs, and metrics.

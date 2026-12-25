@@ -49,7 +49,7 @@
 
 ## 目录
 
-- `docs/` — [模型引入流程](docs/MODEL-INTAKE.zh-CN.md)、[Kronos 范围摘要](docs/KRONOS-SCOPE.zh-CN.md)和 [A 股排序试验结果](docs/trials/a-share-ranking-results.zh-CN.md)
+- `docs/` — [模型引入流程](docs/MODEL-INTAKE.zh-CN.md)、[Kronos 范围摘要](docs/KRONOS-SCOPE.zh-CN.md)、[A 股排序试验结果](docs/trials/a-share-ranking-results.zh-CN.md)和[四市场预测试验结果](docs/trials/panel-4market-forecast-results.zh-CN.md)
 - `registry/` — 每个权重版本的准入记录与证据
 - `models/` — 模型 adapter（统一输入输出契约）
 - `eval/` — 切窗、撮合、成本、指标
