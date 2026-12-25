@@ -24,6 +24,17 @@ from radar.serving.cli import app
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_no_causal_drift_phrase_in_source_or_docs():
+    phrase = b"explains" + b" it"
+    matches = [
+        path.relative_to(ROOT)
+        for directory in ("src", "docs")
+        for path in (ROOT / directory).rglob("*")
+        if path.is_file() and path.suffix != ".pyc" and phrase in path.read_bytes()
+    ]
+    assert not matches, f"Causal wording found in {matches}"
+
+
 @pytest.fixture
 def batch_inputs(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "torch", None)
@@ -229,13 +240,13 @@ def _table_rows(report: str, heading: str) -> list[list[str]]:
         ),
         (
             ["2026-09-01", "2026-08-03"],
-            "775889d3e88ae3e65046e28af32d4168e06204bac8e9cbfc1178aef0ed3d257f",
+            "72f568dd793c56b1b85719e6a6ce59d01fb187e787c4285d02818051be009aaf",
             "c2a59108dd325047251bdc138b8583d34321ea91c9b4bd6aa73f02d66047ac90",
         ),
     ],
 )
 def test_batch_endpoint_matches_baseline(batch_inputs, dates, markdown_hash, csv_hash):
-    # The 93cdee7 snapshots include a subsequent update to the sweep Markdown verdict.
+    # The sweep Markdown hash includes the descriptive drift verdict.
     config, _ = batch_inputs
     if dates is not None:
         _set_sweep_dates(config, dates)
@@ -432,13 +443,14 @@ def test_batch_sweep_fixed_paths(batch_inputs, ordering):
     report = (directory / "batch.md").read_text(encoding="utf-8")
     per_date = _table_rows(report, "Per date")
     pooled = _table_rows(report, "Pooled")[0]
+    drift_verdict = next(line for line in report.splitlines() if line.startswith("- Versus drift: "))
     assert all(row[9] == "-1.00" for row in per_date)
     assert _table_rows(report, "Pooled")[1] == ["Trailing drift (15d)", "-1.00", "0.00", "0/6", "0.031"]
     if ordering == "constant":
         assert all(row[2:4] == ["—", "—"] for row in per_date)
         assert pooled == ["Model", "—", "—", "—", "—"]
         assert "| Model IC vs drift IC | 0 | — | — |" in report
-        assert "- Versus drift: no dates have rank ICs for both the model and a 15-day trailing drift." in report
+        assert drift_verdict == "- Versus drift: no dates have rank ICs for both the model and a 15-day trailing drift."
         assert "The sweep produced no usable ordering." in report
         assert "Only 0 dates produced a rank IC." in report
         assert "- Materiality: mean IC — against a 0.02 threshold; 0 of 0 dates exceed it." in report
@@ -449,14 +461,17 @@ def test_batch_sweep_fixed_paths(batch_inputs, ordering):
         assert pooled == ["Model", "+1.00", "0.00", "6/6", "0.031"]
         assert "the ordering holds across dates at this sample size." in report
         assert "| Model IC vs drift IC | 6 | 6/6 | 0.031 |" in report
-        assert (
-            "- Versus drift: the model's ordering beats a 15-day trailing drift on 6/6 dates (sign test p=0.031)."
-        ) in report
+        assert drift_verdict == (
+            "- Versus drift: the model's ordering exceeded a 15-day trailing drift on 6/6 dates (sign test p=0.031)."
+        )
         assert all(row[10] == "2 (100%)" for row in per_date)
     elif ordering in {"negative", "drift"}:
         assert pooled == ["Model", "-1.00", "0.00", "0/6", "0.031"]
         assert "the ordering is inverted across dates." in report
         assert "| Model IC vs drift IC | 6 | 0/6 | 0.031 |" in report
+        assert drift_verdict == (
+            "- Versus drift: the model's ordering exceeded a 15-day trailing drift on 0/6 dates (sign test p=0.031)."
+        )
         if ordering == "drift":
             scores = pd.read_csv(directory / "batch.csv", dtype={"beats_drift": str})
             assert scores["delta_mae_vs_drift_pct"].eq(0).all()
@@ -467,10 +482,9 @@ def test_batch_sweep_fixed_paths(batch_inputs, ordering):
         assert "the sign test does not separate it from chance" in report
         assert "A |IC| of 0.67 on 2 symbols and 6 dates is what this sample can and cannot establish." in report
         assert "| Model IC vs drift IC | 6 | 5/6 | 0.219 |" in report
-        assert (
-            "- Versus drift: the model's ordering does not beat a 15-day trailing drift "
-            "(5/6 dates, sign test p=0.219), so recent momentum explains it."
-        ) in report
+        assert drift_verdict == (
+            "- Versus drift: the model's ordering exceeded a 15-day trailing drift on 5/6 dates (sign test p=0.219)."
+        )
 
 
 @pytest.mark.parametrize(

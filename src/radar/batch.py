@@ -382,13 +382,8 @@ def _drift_reading(trailing: int, higher: int, count: int, p: float) -> str:
     baseline = f"a {trailing}-day trailing drift"
     if not count:
         return f"- Versus drift: no dates have rank ICs for both the model and {baseline}."
-    if p < 0.05 and higher > count / 2:
-        return (
-            f"- Versus drift: the model's ordering beats {baseline} on {higher}/{count} dates (sign test p={p:.3f})."
-        )
     return (
-        f"- Versus drift: the model's ordering does not beat {baseline} "
-        f"({higher}/{count} dates, sign test p={p:.3f}), so recent momentum explains it."
+        f"- Versus drift: the model's ordering exceeded {baseline} on {higher}/{count} dates (sign test p={p:.3f})."
     )
 
 
