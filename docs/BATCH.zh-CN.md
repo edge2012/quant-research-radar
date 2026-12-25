@@ -15,6 +15,7 @@ HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890 \
 ```
 
 这些命令必须以 `uv run`（或 `.venv/bin/python`）开头：不少 macOS 环境没有裸 `python`。每次采集会写出 `data/raw/<universe>.parquet`，并附带一份记录数据源、行数、失败标的和 SHA-256 的清单。两台机器得到相同的 SHA-256，说明采到的是同一份字节。
+每份快照包含 OHLCVA 日线数据（开盘价、最高价、最低价、收盘价、成交量和成交额）。
 
 ```sh
 uv run radar batch --config configs/batch-a-share.yaml

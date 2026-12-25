@@ -15,6 +15,7 @@ HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890 \
 ```
 
 Always start these with `uv run` (or `.venv/bin/python`): a bare `python` is missing on many macOS setups. Every run writes `data/raw/<universe>.parquet` plus a manifest with the source, row counts, failures, and a SHA-256. Matching SHA-256 across machines means the same bytes were fetched.
+Each snapshot carries daily OHLCVA bars (open, high, low, close, volume, and amount).
 
 ```sh
 uv run radar batch --config configs/batch-a-share.yaml

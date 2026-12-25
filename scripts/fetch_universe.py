@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch a normalized daily OHLCV snapshot for a named multi-market universe.
+"""Fetch a normalized daily OHLCVA snapshot for a named multi-market universe.
 
 Every source below is reachable from mainland China without a proxy, so the same
 script runs on a server and on a laptop:
@@ -11,8 +11,11 @@ script runs on a server and on a laptop:
     crypto  OKX history-candles    raw spot (UTC)    24/7, none
 
 Output columns match src/radar/data.py:
-    timestamp, symbol, open, high, low, close, amount,
+    timestamp, symbol, open, high, low, close, volume, amount,
     in_universe, suspended, limit_up, limit_down
+
+When a source cannot supply volume for a bar, leave it missing (NaN) so callers
+can distinguish missing volume from a reported zero.
 
 Honest limitations:
 - A snapshot uses current constituents and freezes adjusted prices at fetch time, so it
@@ -40,7 +43,7 @@ from pathlib import Path
 import pandas as pd
 
 COLUMNS = [
-    "timestamp", "symbol", "open", "high", "low", "close", "amount",
+    "timestamp", "symbol", "open", "high", "low", "close", "volume", "amount",
     "in_universe", "suspended", "limit_up", "limit_down",
 ]
 UA = (
@@ -130,6 +133,7 @@ def fetch_a(symbols: list[str], start: str, end: str, throttle: float) -> tuple[
                 "high": pd.to_numeric(frame["high"], errors="coerce"),
                 "low": pd.to_numeric(frame["low"], errors="coerce"),
                 "close": pd.to_numeric(frame["close"], errors="coerce"),
+                "volume": pd.to_numeric(frame["volume"], errors="coerce"),
                 "amount": pd.to_numeric(frame["amount"], errors="coerce"),
                 "in_universe": True,
                 "suspended": frame["tradestatus"].astype(str) == "0",
@@ -164,11 +168,13 @@ def fetch_hk(symbols: list[str], start: str, end: str, throttle: float) -> tuple
             continue
         for bar in bars:
             close = float(bar[2])
-            volume = float(bar[5]) if len(bar) > 5 and bar[5] not in ("", None) else 0.0
+            has_volume = len(bar) > 5 and bar[5] not in ("", None)
+            volume = float(bar[5]) if has_volume else float("nan")
             rows.append({
                 "timestamp": bar[0], "symbol": symbol,
                 "open": float(bar[1]), "high": float(bar[3]), "low": float(bar[4]), "close": close,
-                "amount": close * volume,
+                "volume": volume,
+                "amount": close * (volume if has_volume else 0.0),
                 "in_universe": True, "suspended": False, "limit_up": False, "limit_down": False,
             })
         time.sleep(throttle)
@@ -194,11 +200,14 @@ def fetch_us(symbols: list[str], start: str, end: str, throttle: float) -> tuple
             continue
         for bar in bars:
             close = float(bar["c"])
-            volume = float(bar.get("v") or 0)
+            raw_volume = bar.get("v")
+            has_volume = raw_volume not in ("", None)
+            volume = float(raw_volume) if has_volume else float("nan")
             rows.append({
                 "timestamp": bar["d"], "symbol": symbol,
                 "open": float(bar["o"]), "high": float(bar["h"]), "low": float(bar["l"]), "close": close,
-                "amount": close * volume,
+                "volume": volume,
+                "amount": close * (volume if has_volume else 0.0),
                 "in_universe": True, "suspended": False, "limit_up": False, "limit_down": False,
             })
         if not bars:
@@ -234,11 +243,13 @@ def fetch_crypto(symbols: list[str], start: str, end: str, throttle: float) -> t
             for bar in bars:
                 stamp = int(bar[0])
                 close = float(bar[4])
+                volume = float(bar[5]) if len(bar) > 5 and bar[5] not in ("", None) else float("nan")
                 rows.append({
                     "timestamp": pd.Timestamp(stamp, unit="ms", tz="UTC").tz_localize(None).normalize(),
                     "symbol": symbol,
                     "open": float(bar[1]), "high": float(bar[2]), "low": float(bar[3]), "close": close,
-                    "amount": float(bar[7]) if len(bar) > 7 and bar[7] else close * float(bar[5]),
+                    "volume": volume,
+                    "amount": float(bar[7]) if len(bar) > 7 and bar[7] else close * volume,
                     "in_universe": True, "suspended": False, "limit_up": False, "limit_down": False,
                 })
             collected += len(bars)
