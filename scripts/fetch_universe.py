@@ -247,7 +247,13 @@ def fetch_crypto(symbols: list[str], start: str, end: str, throttle: float) -> t
                 break
             time.sleep(throttle)
         print(f"  {symbol}: {collected} bars", flush=True)
-    return (_frame(rows, start, end) if rows else pd.DataFrame()), failed
+    frame = _frame(rows, start, end) if rows else pd.DataFrame()
+    if not frame.empty:
+        # A daily candle for the current UTC day is still forming: its close moves with every
+        # trade. Drop it so the snapshot ends on a completed bar and the hash is reproducible.
+        today = pd.Timestamp.now(tz="UTC").normalize().tz_localize(None)
+        frame = frame[frame["timestamp"] < today].reset_index(drop=True)
+    return frame, failed
 
 
 FETCHERS = {"a": fetch_a, "hk": fetch_hk, "us": fetch_us, "crypto": fetch_crypto}
