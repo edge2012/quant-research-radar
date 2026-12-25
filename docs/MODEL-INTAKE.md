@@ -34,11 +34,18 @@
   For each date subtract each baseline net from model net. For primary differences d report n, mean m, sample SD S, paired t = m√n/S and share with d > 0. Count dates once.
 - **Blocks** — Pooling training dates, counting stocks as trials or substituting rank IC for profit.
 
+## Step 3c — Score the dimensions separately
+
+- **Input** — The same held-out pairs, and one declared dimension per row: endpoint accuracy, path accuracy, volatility accuracy, cross-sectional ranking, or any other the registration named.
+- **Artifact** — **One scorecard table.** One row per dimension, one column per market, each cell carrying that dimension’s statistic, the naive baseline it must beat, and a verdict of *clears its floor / inside its floor / worse than its baseline*. Every cell names the registration that fixed it.
+- **Pass** — Each dimension carries **its own** baseline (no change for endpoint, constant drift for path, trailing realised volatility for volatility, equal weight for ranking) and **its own** floor. A dimension passes only against its own baseline. Dimensions are never pooled and never stand in for one another — a return-mirrored path has rank correlation −1 and identical realised volatility.
+- **Blocks** — Turning one weak dimension into a verdict on the model, and letting one strong dimension launder a weak one.
+
 ## Step 4 — Decide on net returns
 
 - **Input** — Paired out-of-sample ledger, frozen thresholds and F.
 - **Artifact** — Decision-maker’s dated verdict with run ID, gross/cost/net table by option, paired statistics, interval m ± 2S/√n and the decisive comparison.
-- **Pass** — Apply these defaults in order to admissible evidence, using unrounded values.
+- **Pass** — Read the [scorecard](#step-3c--score-the-dimensions-separately) first and **adopt per dimension, never per model**: keep the dimensions that clear their floors, leave the others unused, and record which are unused. Only dimensions with a named trading or risk rule proceed to a cost-adjusted decision. Then apply these defaults in order to admissible evidence, using unrounded values.
   1. **Cannot be determined from the available sample** if pairing is incomplete, inference invalid or abs(m) < F. Benefit remains unproven.
   2. **Adopt** if m > 0, signed t ≥ 2 on the two-sided test and mean net excess over every other required baseline > 0.
   3. **Reject** otherwise for this use. A missed hurdle alone cannot disprove a benefit. Identify only effects excluded by the interval and gate.
