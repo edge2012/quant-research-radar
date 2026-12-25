@@ -65,6 +65,7 @@ def test_batch_reports_and_replay(batch_inputs):
     assert list(scores.columns) == [
         "date", "symbol", "name", "type", "mae", "flat_mae", "delta_mae_pct", "direction_hit_rate",
         "endpoint_model_pct", "endpoint_actual_pct", "endpoint_error_pp", "verdict", "beats_constant",
+        "drift_mae", "delta_mae_vs_drift_pct", "beats_drift", "drift_ic_endpoint_pct",
     ]
     assert scores["date"].tolist() == ["2026-09-01"] * 2
     assert scores["symbol"].tolist() == ["AAA", "BBB"]
@@ -81,7 +82,8 @@ def test_batch_reports_and_replay(batch_inputs):
     win_rate = wins / count
     verdict = report.split("## Verdict\n\n")[1].splitlines()
     assert verdict[0].endswith("(n=2, p=—) — too few scored symbols to rank.")
-    assert verdict[2] == (
+    assert verdict[2].startswith("- Versus drift: rank IC ")
+    assert verdict[3] == (
         f"- Against baselines: {wins}/{count} symbols beat the flat baseline; "
         f"{constant_wins}/{count} beat a constant drift at the same median."
     )
@@ -234,9 +236,13 @@ def test_batch_sweep_reports(batch_inputs):
     assert [row[:2] for row in per_date] == [[day, "2"] for day in dates]
     positive = 0
     for row in per_date:
-        ranked = scores.loc[scores["date"] == row[0], ["endpoint_model_pct", "endpoint_actual_pct"]].rank()
+        ranked = scores.loc[scores["date"] == row[0], [
+            "endpoint_model_pct", "endpoint_actual_pct", "drift_ic_endpoint_pct",
+        ]].dropna().rank()
         ic = ranked["endpoint_model_pct"].corr(ranked["endpoint_actual_pct"])
         assert float(row[2]) == pytest.approx(ic)
+        drift_ic = ranked["drift_ic_endpoint_pct"].corr(ranked["endpoint_actual_pct"])
+        assert row[9] == f"{drift_ic:+.2f}"
         positive += int(ic > 0)
     assert _table_rows(report, "Pooled")[0][3] == f"{positive}/{len(dates)}"
     assert "| all | 4 |" in report
@@ -248,33 +254,41 @@ def test_batch_sweep_reports(batch_inputs):
     }
 
 
-@pytest.mark.parametrize("ordering", ["positive", "negative", "mixed", "constant"])
+@pytest.mark.parametrize("ordering", ["positive", "negative", "mixed", "constant", "drift"])
 def test_batch_sweep_fixed_paths(batch_inputs, ordering):
     config, data_path = batch_inputs
     dates = ["2026-02-02", "2026-03-02", "2026-04-01", "2026-05-04", "2026-06-01", "2026-07-01"]
     _set_sweep_dates(config, dates)
     symbols = ["AAA", "BBB"]
     returns = {"AAA": -0.125, "BBB": 0.125}
-    steps = np.arange(1, 11) / 10
+    steps = np.arange(1, 11)
+    trailing = 15
+    with config.open("a", encoding="utf-8") as stream:
+        stream.write(f"trailing: {trailing}\nhistory: 0\n")
     data = synthetic_data(symbols, seed=42, start="2025-01-01")
     for day in dates:
         for symbol in symbols:
             member = data["symbol"].eq(symbol)
-            data.loc[member & data["timestamp"].eq(day), "close"] = 32.0
+            history = data.loc[member & data["timestamp"].le(day)].tail(trailing)
+            data.loc[history.index[[0, -1]], "close"] = [32.0 * (1 + returns[symbol]), 32.0]
             future = data.loc[member & data["timestamp"].gt(day)].head(len(steps))
-            data.loc[future.index, "close"] = 32.0 * (1 + returns[symbol]) ** steps
+            data.loc[future.index, "close"] = 32.0 * (1 + returns[symbol]) ** (steps / len(steps))
     data.to_parquet(data_path)
 
     class FixedPathAdapter:
         def predict(self, context):
             symbol = context["symbol"].iat[-1]
             anchor = context["close"].iat[-1]
+            if ordering == "drift":
+                closes = context["close"].tail(trailing)
+                daily_drift = (anchor / closes.iat[0]) ** (1 / (trailing - 1)) - 1
+                return pd.Series(anchor * (1 + daily_drift) ** steps)
             predicted_return = returns[symbol]
             if ordering == "constant":
                 predicted_return = 0
             if ordering == "negative" or (ordering == "mixed" and context.index[-1] == pd.Timestamp(dates[-1])):
                 predicted_return = -predicted_return
-            return pd.Series(anchor * (1 + predicted_return) ** steps)
+            return pd.Series(anchor * (1 + predicted_return) ** (steps / len(steps)))
 
     with patch.object(Catalog, "adapter", return_value=FixedPathAdapter()):
         directory = _run(config)
@@ -282,23 +296,95 @@ def test_batch_sweep_fixed_paths(batch_inputs, ordering):
     report = (directory / "batch.md").read_text(encoding="utf-8")
     per_date = _table_rows(report, "Per date")
     pooled = _table_rows(report, "Pooled")[0]
+    assert all(row[9] == "-1.00" for row in per_date)
+    assert _table_rows(report, "Pooled")[1] == ["Trailing drift (15d)", "-1.00", "0.00", "0/6", "0.031"]
     if ordering == "constant":
         assert all(row[2:4] == ["—", "—"] for row in per_date)
-        assert pooled == ["0", "—", "—", "—", "—", "—"]
+        assert pooled == ["Model", "—", "—", "—", "—"]
+        assert "| Model IC vs drift IC | 0 | — | — |" in report
+        assert "- Versus drift: no dates have rank ICs for both the model and a 15-day trailing drift." in report
         assert "The sweep produced no usable ordering." in report
         assert "Only 0 dates produced a rank IC." in report
         for day in dates:
             assert f"{day}: rank IC is undefined" in report
     elif ordering == "positive":
         assert all(row[2] == "+1.00" for row in per_date)
-        assert pooled[:5] == ["6", "+1.00", "0.00", "6/6", "0.031"]
+        assert pooled == ["Model", "+1.00", "0.00", "6/6", "0.031"]
         assert "the ordering holds across dates at this sample size." in report
-    elif ordering == "negative":
-        assert pooled[:5] == ["6", "-1.00", "0.00", "0/6", "0.031"]
+        assert "| Model IC vs drift IC | 6 | 6/6 | 0.031 |" in report
+        assert (
+            "- Versus drift: the model's ordering beats a 15-day trailing drift on 6/6 dates (sign test p=0.031)."
+        ) in report
+        assert all(row[10] == "2 (100%)" for row in per_date)
+    elif ordering in {"negative", "drift"}:
+        assert pooled == ["Model", "-1.00", "0.00", "0/6", "0.031"]
         assert "the ordering is inverted across dates." in report
+        assert "| Model IC vs drift IC | 6 | 0/6 | 0.031 |" in report
+        if ordering == "drift":
+            scores = pd.read_csv(directory / "batch.csv", dtype={"beats_drift": str})
+            assert scores["delta_mae_vs_drift_pct"].eq(0).all()
+            assert scores["beats_drift"].dropna().eq("false").all()
+            assert scores["drift_mae"].equals(scores["mae"])
     else:
-        assert pooled[:5] == ["6", "+0.67", "0.82", "5/6", "0.219"]
+        assert pooled == ["Model", "+0.67", "0.82", "5/6", "0.219"]
         assert "the sign test does not separate it from chance" in report
+        assert "| Model IC vs drift IC | 6 | 5/6 | 0.219 |" in report
+        assert (
+            "- Versus drift: the model's ordering does not beat a 15-day trailing drift "
+            "(5/6 dates, sign test p=0.219), so recent momentum explains it."
+        ) in report
+
+
+def test_batch_scores_symbol_without_trailing_history(batch_inputs):
+    config, data_path = batch_inputs
+    day = pd.Timestamp("2026-09-01")
+    symbols = ["AAA", "BBB", "CCC"]
+    data = synthetic_data(symbols, seed=42, start="2026-07-01")
+    recent = data["timestamp"].isin(pd.bdate_range(end=day, periods=5))
+    data = data.loc[data["symbol"].ne("CCC") | recent | data["timestamp"].gt(day)].copy()
+    steps = np.arange(1, 11)
+    for index, symbol in enumerate(symbols):
+        member = data["symbol"].eq(symbol)
+        history = data.loc[member & data["timestamp"].le(day)].tail(20)
+        data.loc[history.index[[0, -1]], "close"] = [32.0 * (1 + index / 8), 32.0]
+        future = data.loc[member & data["timestamp"].gt(day)].head(len(steps))
+        data.loc[future.index, "close"] = 32.0 + index * steps
+    data.to_parquet(data_path)
+    with config.open("a", encoding="utf-8") as stream:
+        stream.write("lookback: 5\n")
+    with config.with_name("universe.yaml").open("a", encoding="utf-8") as stream:
+        stream.write("  - {symbol: CCC, name: Gamma, type: tech}\n")
+
+    class FixedPathAdapter:
+        def predict(self, context):
+            symbol = context["symbol"].iat[-1]
+            multiplier = {"AAA": 1, "BBB": 2, "CCC": -1}[symbol]
+            return pd.Series(context["close"].iat[-1] + multiplier * steps)
+
+    with patch.object(Catalog, "adapter", return_value=FixedPathAdapter()):
+        directory = _run(config)
+
+    scores = pd.read_csv(directory / "batch.csv").set_index("symbol")
+    short = scores.loc["CCC"]
+    assert short[["mae", "flat_mae"]].notna().all()
+    assert short[["drift_mae", "delta_mae_vs_drift_pct", "beats_drift", "drift_ic_endpoint_pct"]].isna().all()
+    assert scores.loc["AAA", "drift_mae"] == 0
+    assert pd.isna(scores.loc["AAA", "delta_mae_vs_drift_pct"])
+    report = (directory / "batch.md").read_text(encoding="utf-8")
+    paired = scores[["endpoint_model_pct", "drift_ic_endpoint_pct", "endpoint_actual_pct"]].dropna().rank()
+    model_ic = paired["endpoint_model_pct"].corr(paired["endpoint_actual_pct"])
+    drift_ic = paired["drift_ic_endpoint_pct"].corr(paired["endpoint_actual_pct"])
+    assert model_ic == pytest.approx(1)
+    assert drift_ic == pytest.approx(-1)
+    assert "- Cross-section: rank IC +1.00 (n=2, p=—)" in report
+    assert (
+        f"- Versus drift: rank IC {model_ic:+.2f} for the model against {drift_ic:+.2f} for a 20-day trailing drift."
+    ) in report
+
+
+def test_batch_validates_trailing_window():
+    with pytest.raises(ValidationError, match="trailing"):
+        BatchConfig(universe="universe.yaml", dataset_path="bars.parquet", as_of="2026-09-01", trailing=1)
 
 
 @pytest.mark.parametrize(
@@ -340,6 +426,6 @@ def test_batch_sweep_records_skips_for_dates_without_scores(batch_inputs):
     assert [row[:2] for row in _table_rows(report, "Per date")] == [
         ["2026-02-02", "0"], ["2026-08-03", "2"], ["2026-10-01", "0"],
     ]
-    assert _table_rows(report, "Pooled")[0][0] == "1"
+    assert _table_rows(report, "Pooled")[0][3].endswith("/1")
     assert "- Skipped AAA on 2026-02-02: AAA has fewer than lookback=128 valid bars" in report
     assert "- Skipped AAA on 2026-10-01: Fewer than 2 observed closes" in report

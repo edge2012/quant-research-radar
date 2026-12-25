@@ -108,6 +108,7 @@ class BatchConfig(Settings):
     as_of_list: list[str] | None = None
     horizon: int = Field(default=10, ge=1)
     lookback: int = Field(default=128, ge=2)
+    trailing: int = Field(default=20, ge=2)
     history: int = Field(default=60, ge=0)
     sample_count: int = Field(default=50, ge=1)
     device: str = "auto"
