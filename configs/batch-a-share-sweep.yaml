@@ -1,3 +1,5 @@
+# All 15 symbols are CSI 300 members, so this snapshot supplies the real volume the model
+# needs. data/raw/a_share.parquet lacks volume and must not be used for forecasts.
 universe: configs/universes/a_share.yaml
 model: kronos
 version: small
@@ -7,4 +9,4 @@ lookback: 128
 history: 60
 sample_count: 50
 device: auto
-dataset_path: data/raw/a_share.parquet
+dataset_path: data/raw/csi300.parquet
