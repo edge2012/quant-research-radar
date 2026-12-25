@@ -4,7 +4,7 @@ symbols: [000001.SZ, 000063.SZ, 000100.SZ, 000157.SZ, 000166.SZ, 000301.SZ, 0003
 top_n: 25
 lookback: 128
 horizon: 10
-sample_count: 1
+sample_count: 10
 device: auto
 rebalance_every: 10
 dataset_path: data/raw/csi300.parquet

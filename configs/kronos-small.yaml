@@ -9,4 +9,4 @@ costs: {commission_bp: 3, slippage_bp: 5, stamp_tax_bp: 5, stress: false}
 seed: 42
 dataset_path: data/raw/csi300.parquet
 device: auto
-sample_count: 1
+sample_count: 10

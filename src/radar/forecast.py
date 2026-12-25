@@ -1,6 +1,7 @@
 """Compare a single-symbol forecast with observed closes and a flat price path."""
 
 import hashlib
+import sys
 from dataclasses import dataclass
 from time import perf_counter
 
@@ -125,6 +126,12 @@ def run_forecast(config: ForecastConfig, catalog: Catalog, expected: dict | None
     path = catalog.path(config.dataset_path)
     weights = catalog.path(entry.weights_path) if entry.weights_path else None
     run = Run(catalog, "forecast", config.model_dump(mode="json"))
+    if config.model != "mock" and config.sample_count == 1:
+        print(
+            "Warning: sample_count=1 returns one random draw from the model distribution, not its "
+            "expected path. The preset forecast configs use sample_count=50.",
+            file=sys.stderr,
+        )
     run.config["dataset_path"] = catalog.recorded_path(path)
     run.config["version"] = entry.version
 

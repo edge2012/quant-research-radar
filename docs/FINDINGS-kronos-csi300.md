@@ -55,6 +55,11 @@ Open the SVG in a browser to see the chart.
 Cross-sectional skill was weak: **IC 0.014, RankIC 0.033** over 27 cross-sections.
 A +15% return with near-zero IC is a **concentration signature**, not broad ranking skill.
 
+**Measurement caveat:** these IC/RankIC values come from `sample_count=1`, i.e. one random draw
+per (date, symbol). The ranking estimate carries sampling noise and should be re-measured with
+`sample_count >= 10` before it is read as skill. The config now uses 10; numbers from the
+single-sample run are not directly comparable.
+
 Per-window RankIC: −0.033, 0.011, 0.022, 0.099, 0.232.
 
 ## 4. Calibration: what does Sharpe 0.63 mean on this data?
@@ -81,6 +86,9 @@ A strategy needs roughly Sharpe **> 0.8** before this data can separate it from 
    still to be added.
 4. **Forward-adjusted prices drift** — a later download of the same data differs after
    corporate actions. Runs record `data_hash`; compare it before claiming reproduction.
+5. **Single-sample scoring (first run)** — each (date, symbol) was scored from one sampled
+   path, so the reported IC/RankIC are single-draw estimates. The config now uses
+   `sample_count: 10`; re-run before comparing numbers.
 
 ## 6. Reproduce
 

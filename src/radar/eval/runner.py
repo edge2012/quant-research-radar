@@ -287,8 +287,14 @@ def run_evaluation(config: ExperimentConfig, catalog: Catalog, expected: dict | 
     run = Run(catalog, "eval", config.model_dump())
     if config.rebalance_every > config.horizon:
         print(
-            f"Warning: rebalance_every={config.rebalance_every} > horizon={config.horizon}. "
-            "Positions outlast the forecast horizon, so IC and portfolio returns cover different periods. Use equal settings to align them.",
+            f"Warning: rebalance_every={config.rebalance_every} > horizon={config.horizon}. Holdings outlive the "
+            "forecast, so IC and portfolio return measure different things. Keep them equal.",
+            file=sys.stderr,
+        )
+    if config.model != "mock" and config.sample_count == 1:
+        print(
+            "Warning: sample_count=1 scores each (date, symbol) with one random draw, so IC/RankIC include "
+            "sampling noise. Use sample_count >= 10 for a stable ranking estimate.",
             file=sys.stderr,
         )
     data, adapter, entry, hashes = _load(config, catalog, run, expected)

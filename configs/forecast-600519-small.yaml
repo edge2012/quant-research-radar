@@ -5,6 +5,6 @@ as_of: 2026-09-01
 lookback: 128
 horizon: 10
 history: 60
-sample_count: 1
+sample_count: 50
 device: auto
 dataset_path: data/raw/csi300.parquet
