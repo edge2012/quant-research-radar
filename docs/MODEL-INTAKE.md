@@ -1,54 +1,73 @@
 # Model intake procedure
 
-## Why
+**Chosen use** — [Kronos ranks A-shares for an equal-weight, long-only top 20 portfolio](trials/a-share-ranking.md) using ten trading days of forecast closes.
 
-We take in each third-party model for a purpose drawn from the authors’ stated uses. Most disagreements about whether a model works begin when people test different claimed uses.
+## Step 1 — Record the authors’ scope
 
-## Step 1 — Scope summary (before any measurement)
+- **Input** — Authors’ paper, repository README, official demo or model card, before measurement.
+- **Artifact** — A dated, one-page [scope summary](KRONOS-SCOPE.md) covering positioning in the authors’ words, input representation, output shape, all uses and evidence, nonclaims, source conflicts, user responsibilities and located quotations.
+- **Pass** — A reviewer can trace every claim to a bracketed primary source and exact location. Exclude local results and judgments.
+- **Blocks** — Rewriting the claim to fit local results.
 
-**Purpose** — Begin every intake by documenting exactly what the authors claim.  
-**Output** — A one-page scope summary covering the eight items below.  
-**Failure mode** — Local results or the reviewer’s judgment change how the original claims are described.
+## Step 2 — Freeze one use
 
-Use only primary sources from the authors (paper, repository README, official demo or model card). Tag every claim with its source and exact location in brackets. Exclude local results and judgments.
+- **Input** — Scope summary and the product decision that consumes the output.
+- **Artifact** — A [trial registration](TRIAL-TEMPLATE.md) naming the use, rationale, model, universe, signal, schedule, horizon, holdings, execution, costs and missing-data rules.
+- **Pass** — Before computing trial results, commit the operating point, baseline list, split, decision metrics and thresholds. Record the revision in the run manifest.
+  For stock selection require whole-universe equal weight (no model) and equal-weight top-k by trailing 20-close drift. For other uses name both the no-model policy and a simple competitor.
+  Only the decision-maker may override defaults, in writing before the freeze. Disclose prior looks. Previously inspected results remain exploratory.
+- **Blocks** — Choosing the use, comparator or hurdle after seeing returns.
 
-- [ ] State the model’s positioning in one line in the authors’ own words.
-- [ ] Describe how the input is represented.
-- [ ] Identify what one prediction returns (point, path or distribution).
-- [ ] List every claimed use and the evidence the authors gave for each.
-- [ ] Record what the authors do not claim.
-- [ ] Identify disagreements between sources.
-- [ ] List what users must supply themselves.
-- [ ] Include verbatim excerpts with locations.
+## Step 3a — Check power before running
 
-## Step 2 — Choose one claimed use
+- **Input** — Frozen design, planned independent paired periods n, periods per year f and historical estimates of the SD of net excess.
+- **Artifact** — Commit sources, candidate SDs, smallest comparable SD s, plausible effect and detection floors before scoring.
+  At absolute t = 2, period floor F = 2s/√n, arithmetic annual floor fF and annual information ratio floor √f F/s. Use the frozen cutoff if overridden.
+- **Pass** — If the plausible effect is smaller or unknown, redesign before scoring or explicitly limit exclusions to effects larger than F, subject to the observed interval. Missing advance calculation makes results inadmissible.
+- **Blocks** — Treating a noisy null as proof of no benefit.
 
-**Purpose** — Pick the claimed use whose output the product would actually consume.  
-**Output** — A use specification naming the product decision, frequency, horizon and cost implied by that use.  
-**Failure mode** — A result for one use leads to accepting or rejecting the model as a whole.
+## Step 3b — Measure paired outcomes
 
-## Step 3 — Measure at that use’s own operating point
+- **Input** — Committed registration and gate, versioned data, weights and code. Only signals strictly after the verified pre-training cutoff qualify. Never fit or tune on them.
+- **Artifact** — Save replay command, hashes, seed, raw scores, skips and a ledger of dates, eligible names, weights, exits, gross, cost and net for each option. Report earlier dates separately.
+- **Pass** — Reconcile every planned date. Match investable sets, windows and currency. Check overlap using actual sessions. An unknown cutoff leaves the split unverified and blocks adoption.
+  For each date subtract each baseline net from model net. For primary differences d report n, mean m, sample SD S, paired t = m√n/S and share with d > 0. Count dates once.
+- **Blocks** — Pooling training dates, counting stocks as trials or substituting rank IC for profit.
 
-**Purpose** — Measure the quantity that matters to the product at the frequency and horizon fixed in step 2.  
-**Output** — A comparison of that quantity for the model and competing baselines on the same held-out sample.  
-**Failure mode** — A mismatched baseline, horizon or sample makes the comparison misleading.
+## Step 4 — Decide on net returns
 
-Split the sample at the authors’ pre-training cutoff. Reserve observations strictly after the cutoff for out-of-sample testing and exclude them from fitting and tuning. If the cutoff is unknown, flag the split as unverified.
+- **Input** — Paired out-of-sample ledger, frozen thresholds and F.
+- **Artifact** — Decision-maker’s dated verdict with run ID, gross/cost/net table by option, paired statistics, interval m ± 2S/√n and the decisive comparison.
+- **Pass** — Apply these defaults in order to admissible evidence, using unrounded values.
+  1. **Cannot be determined from the available sample** if pairing is incomplete, inference invalid or abs(m) < F. Benefit remains unproven.
+  2. **Adopt** if m > 0, signed t ≥ 2 on the two-sided test and mean net excess over every other required baseline > 0.
+  3. **Reject** otherwise for this use. A missed hurdle alone cannot disprove a benefit. Identify only effects excluded by the interval and gate.
+- **Blocks** — Selecting the largest gross return or calling every failed test a refutation.
 
-## Step 4 — Decide on the money
+## Step 5 — Preserve the verdict before tuning
 
-**Purpose** — Decide which option produces the best net financial outcome for this use.  
-**Output** — One table comparing outcomes over the same period in the same currency, with one row per alternative.  
-**Failure mode** — Statistical diagnostics alone drive the decision.
+- **Input** — Original registration, artifacts and verdict, including failures and uncertainty.
+- **Artifact** — Append a change log and linked new registration comparing changed and original versions on the same product metric, or record closure.
+- **Pass** — Only exact verification replays may reuse the test. Any changed setting requires a new trial and fresh holdout. Keep every verdict.
+- **Blocks** — Rerunning a failure until a preferred variant wins.
 
-| Option | Gross outcome | Costs | Net outcome (gross less costs) |
-|---|---:|---:|---:|
-| Use the model | | | |
-| Competing alternative | | | |
-| Do without the model | | | |
+## Review of the previous procedure
 
-## Step 5 — Only then tune
+Reviewed against [Kronos scope](KRONOS-SCOPE.md), [batch guidance](BATCH.md), [implementation](../src/radar/batch.py) and [tests](../tests/test_batch.py). **All six risks were open.**
 
-**Purpose** — After the financial decision, target the quantity measured in step 3 when fine-tuning or changing features.  
-**Output** — A comparison with the untuned version on that quantity using fresh held-out data.  
-**Failure mode** — Tuning improves the paper’s metric while leaving the product outcome unchanged.
+| Risk left open | Why the original passed it through |
+|---|---|
+| Power | Step 3 required a holdout comparison without estimating detectable excess. More symbols cannot supply more months. |
+| Decision | Step 4 ended at a cost table. Nobody owned a threshold. The tested batch sign test concerns daily rank IC. |
+| Timing | Step 2 required a specification but no evidence that it preceded scoring. |
+| Interpretation | No label separated insufficient precision from evidence against a specified effect. |
+| Repeated attempts | Step 5 protected tuning on fresh data but left changed reruns of step 3 unrestricted. |
+| Baselines | An unnamed competitor could fill the table while a stronger simple policy disappeared. |
+
+Three further gaps remained open. A flagged but unverified cutoff could reach decision, skipped symbols lacked a required eligibility reconciliation, and no replay manifest was mandatory despite batch replay support.
+
+### Recomputing the detection threshold
+
+With n = fY independent periods over Y years and square-root annualisation, IR = m√f/S and t = m√n/S = IR√Y. Hence at absolute t = 2 the annual IR magnitude is 2/√Y regardless of frequency. At 2.48 years this is 1.2700. Shorter intervals cannot resolve a smaller annual IR by themselves. Overlap or serial dependence requires a revised standard error.
+
+Simulation recipe — initialise NumPy `default_rng(42)` once. For f = 12, 52, 252 in order, set n = round(2.48f) and draw `normal(2/sqrt(n), 1, (10000, n))`. Compute each row’s t and IR with sample SD. Maximum absolute difference between t and IR√(n/f) was below 2×10⁻¹⁵. The rounded counts 30, 129, 625 give IR boundaries 1.2649, 1.2698, 1.2700. Respectively 50.51%, 50.49%, 50.52% crossed either boundary. This is an observed-statistic threshold with roughly even detection odds at that true effect, not guaranteed power.
