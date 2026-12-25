@@ -97,6 +97,7 @@ def test_batch_reports_and_replay(batch_inputs):
     manifest = directory / "run.json"
     record = json.loads(manifest.read_text(encoding="utf-8"))
     assert record["operation"] == "batch"
+    assert record["config"]["min_ic"] == 0.02
     assert record["universe"] == str(config.with_name("universe.yaml"))
     assert record["model_entry"]["version"] == "v1"
     assert all(len(record[key]) == 64 for key in ("data_hash", "weights_hash", "universe_hash"))
@@ -228,13 +229,13 @@ def _table_rows(report: str, heading: str) -> list[list[str]]:
         ),
         (
             ["2026-09-01", "2026-08-03"],
-            "4ad95889bbc008721763e5736e0fc4b1b08f35e064e31412dc56ade3b2d95d95",
+            "775889d3e88ae3e65046e28af32d4168e06204bac8e9cbfc1178aef0ed3d257f",
             "c2a59108dd325047251bdc138b8583d34321ea91c9b4bd6aa73f02d66047ac90",
         ),
     ],
 )
 def test_batch_endpoint_matches_baseline(batch_inputs, dates, markdown_hash, csv_hash):
-    # Snapshots generated with batch_inputs in a detached worktree at 93cdee7.
+    # The 93cdee7 snapshots include a subsequent update to the sweep Markdown verdict.
     config, _ = batch_inputs
     if dates is not None:
         _set_sweep_dates(config, dates)
@@ -383,6 +384,7 @@ def test_batch_sweep_reports(batch_inputs):
     assert "| blue_chip | 2 |" in report
     assert "| tech | 2 |" in report
     assert "Only 2 dates produced a rank IC." in report
+    assert "is what this sample can and cannot establish." not in report
     assert {chart.relative_to(directory).as_posix() for chart in directory.rglob("*.svg")} == {
         f"charts/{day}/{symbol}.svg" for day in dates for symbol in ("AAA", "BBB")
     }
@@ -439,6 +441,7 @@ def test_batch_sweep_fixed_paths(batch_inputs, ordering):
         assert "- Versus drift: no dates have rank ICs for both the model and a 15-day trailing drift." in report
         assert "The sweep produced no usable ordering." in report
         assert "Only 0 dates produced a rank IC." in report
+        assert "- Materiality: mean IC — against a 0.02 threshold; 0 of 0 dates exceed it." in report
         for day in dates:
             assert f"{day}: rank IC is undefined" in report
     elif ordering == "positive":
@@ -462,11 +465,92 @@ def test_batch_sweep_fixed_paths(batch_inputs, ordering):
     else:
         assert pooled == ["Model", "+0.67", "0.82", "5/6", "0.219"]
         assert "the sign test does not separate it from chance" in report
+        assert "A |IC| of 0.67 on 2 symbols and 6 dates is what this sample can and cannot establish." in report
         assert "| Model IC vs drift IC | 6 | 5/6 | 0.219 |" in report
         assert (
             "- Versus drift: the model's ordering does not beat a 15-day trailing drift "
             "(5/6 dates, sign test p=0.219), so recent momentum explains it."
         ) in report
+
+
+@pytest.mark.parametrize(
+    ("daily_ics", "threshold", "expected_mean", "expected_positive", "reading"),
+    [
+        ([0.4] * 12 + [-0.2] * 26 + [0.0] * 2, None, -0.01, 12, "within the 0.02 materiality threshold"),
+        ([0.4] * 12 + [-0.2] * 22 + [-0.4] * 6, 0.06, -0.05, 12, "within the 0.06 materiality threshold"),
+        ([0.4] * 12 + [-0.2] * 22 + [-0.4] * 6, 0, -0.05, 12, "the ordering is inverted across dates."),
+        ([0.5] * 6, None, 0.5, 6, "the ordering holds across dates at this sample size."),
+    ],
+)
+def test_batch_sweep_materiality(batch_inputs, daily_ics, threshold, expected_mean, expected_positive, reading):
+    config, data_path = batch_inputs
+    symbols = ["AAA", "BBB", "CCC", "DDD", "EEE"]
+    dates = pd.bdate_range("2023-09-01", periods=len(daily_ics), freq="20B")
+    _set_sweep_dates(config, dates.strftime("%Y-%m-%d").tolist())
+    with config.open("a", encoding="utf-8") as stream:
+        stream.write("horizon: 2\nlookback: 20\nhistory: 0\n")
+        if threshold is not None:
+            stream.write(f"min_ic: {threshold}\n")
+    min_ic = BatchConfig.model_validate(read_config(config)).min_ic
+    config.with_name("universe.yaml").write_text(
+        "market: test\nsymbols:\n"
+        + "".join(f"  - {{symbol: {symbol}, name: {symbol}, type: test}}\n" for symbol in symbols),
+        encoding="utf-8",
+    )
+    data = synthetic_data(symbols, seed=42, start="2023-08-01")
+    for rank, symbol in enumerate(symbols):
+        member = data["symbol"].eq(symbol)
+        for day in dates:
+            data.loc[member & data["timestamp"].eq(day), "close"] = 32.0
+            future = data.loc[member & data["timestamp"].gt(day)].head(2)
+            data.loc[future.index, "close"] = 32.0 + rank
+    data.to_parquet(data_path)
+
+    # Each permutation has the specified Spearman IC against the observed ranks 0 to 4.
+    predicted_ranks = {
+        -0.4: (1, 4, 3, 2, 0),
+        -0.2: (1, 4, 3, 0, 2),
+        0.0: (0, 4, 3, 2, 1),
+        0.4: (0, 2, 3, 4, 1),
+        0.5: (0, 2, 4, 1, 3),
+    }
+    ranks_by_date = {day: predicted_ranks[ic] for day, ic in zip(dates, daily_ics)}
+
+    class StubAdapter:
+        def predict(self, context):
+            rank = ranks_by_date[context.index[-1]][symbols.index(context["symbol"].iat[-1])]
+            return pd.Series([32.0 + rank] * 2)
+
+    with patch.object(Catalog, "adapter", return_value=StubAdapter()):
+        directory = _run(config)
+
+    scores = pd.read_csv(directory / "batch.csv")
+    ic_columns = ["endpoint_model_pct", "endpoint_actual_pct", "drift_ic_endpoint_pct"]
+    ics = []
+    for _, daily_scores in scores.groupby("date"):
+        ranks = daily_scores[ic_columns].dropna().rank()
+        ics.append(ranks["endpoint_model_pct"].corr(ranks["endpoint_actual_pct"]))
+    ics = pd.Series(ics).dropna()
+    count = len(ics)
+    assert count == len(dates)
+    assert ics.mean() == pytest.approx(expected_mean)
+    assert ics.gt(0).sum() == expected_positive
+
+    report = (directory / "batch.md").read_text(encoding="utf-8")
+    assert float(_table_rows(report, "Pooled")[0][-1]) < 0.05
+    ordering, materiality, *_ = report.split("## Verdict\n\n")[1].splitlines()
+    assert reading in ordering
+    if "materiality threshold" in reading:
+        assert f"consistently negative on {expected_positive}/{count} dates (sign test p=0.017)" in ordering
+        assert "the ordering is inverted" not in report
+    assert ordering.endswith(
+        f"A |IC| of {abs(expected_mean):.2f} on {len(symbols)} symbols and {count} dates "
+        "is what this sample can and cannot establish."
+    )
+    assert materiality == (
+        f"- Materiality: mean IC {ics.mean():+.2f} against a {min_ic:.2f} threshold; "
+        f"{ics.abs().gt(min_ic).sum()} of {count} dates exceed it."
+    )
 
 
 def test_batch_scores_symbol_without_trailing_history(batch_inputs):
@@ -519,6 +603,11 @@ def test_batch_scores_symbol_without_trailing_history(batch_inputs):
 def test_batch_validates_trailing_window():
     with pytest.raises(ValidationError, match="trailing"):
         BatchConfig(universe="universe.yaml", dataset_path="bars.parquet", as_of="2026-09-01", trailing=1)
+
+
+def test_batch_validates_min_ic():
+    with pytest.raises(ValidationError, match="min_ic"):
+        BatchConfig(universe="universe.yaml", dataset_path="bars.parquet", as_of="2026-09-01", min_ic=-0.01)
 
 
 @pytest.mark.parametrize(

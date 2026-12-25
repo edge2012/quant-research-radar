@@ -342,22 +342,29 @@ def _sign_test(positive: int, count: int) -> float:
     return min(1.0, 2 * sum(comb(count, i) for i in range(tail, count + 1)) / 2**count)
 
 
-def _sweep_ordering_reading(count: int, positive: int, p: float, mean: float) -> str:
+def _sweep_ordering_reading(count: int, positive: int, p: float, mean_ic: float, min_ic: float) -> str:
     if count < 3:
         return f"Only {count} dates produced a rank IC. Repeat the sweep with at least three dates before reading a result."
-    if p < 0.05 and mean > 0:
+    if p >= 0.05:
         return (
-            f"Rank IC is positive on {positive}/{count} dates (sign test p={p:.3f}, mean IC {mean:+.2f}): "
+            f"Rank IC is positive on {positive}/{count} dates but the sign test does not separate it from chance "
+            f"(p={p:.3f}, mean IC {mean_ic:+.2f})."
+        )
+    if mean_ic > min_ic:
+        return (
+            f"Rank IC is positive on {positive}/{count} dates (sign test p={p:.3f}, mean IC {mean_ic:+.2f}): "
             "the ordering holds across dates at this sample size."
         )
-    if p < 0.05 and mean < 0:
+    if mean_ic < -min_ic:
         return (
-            f"Rank IC is negative on {count - positive}/{count} dates (sign test p={p:.3f}, mean IC {mean:+.2f}): "
+            f"Rank IC is negative on {count - positive}/{count} dates "
+            f"(sign test p={p:.3f}, mean IC {mean_ic:+.2f}): "
             "the ordering is inverted across dates."
         )
+    direction = "positive" if positive > count / 2 else "negative"
     return (
-        f"Rank IC is positive on {positive}/{count} dates but the sign test does not separate it from chance "
-        f"(p={p:.3f}, mean IC {mean:+.2f})."
+        f"Rank IC is consistently {direction} on {positive}/{count} dates (sign test p={p:.3f}) "
+        f"but the mean IC {mean_ic:+.2f} is within the {min_ic:.2f} materiality threshold."
     )
 
 
@@ -403,7 +410,7 @@ def _sweep_markdown(
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     daily_rows = []
-    model_column, actual_column, _ = _signal_columns(config.signal)
+    model_column, actual_column, drift_column = _signal_columns(config.signal)
     for day, day_scores in scores_by_date.items():
         (ic, _, p), (drift_ic, _, _) = _rank_ics(day_scores, config.signal)
         predicted = day_scores[model_column].median()
@@ -431,8 +438,19 @@ def _sweep_markdown(
     ranked = daily.dropna(subset=["ic"])
     count = len(ranked)
     positive = int(ranked["ic"].gt(0).sum())
-    mean = ranked["ic"].mean()
+    mean_ic = ranked["ic"].mean()
     sign_p = _sign_test(positive, count)
+    material = int(ranked["ic"].abs().gt(config.min_ic).sum())
+    ordering = _sweep_ordering_reading(count, positive, sign_p, mean_ic, config.min_ic)
+    if count >= 3:
+        pairs = scores.loc[scores["date"].isin(ranked["date"])].dropna(
+            subset=[model_column, actual_column, drift_column],
+        )
+        symbols = pairs["symbol"].nunique()
+        ordering += (
+            f" A |IC| of {abs(mean_ic):.2f} on {symbols} symbols and {count} dates "
+            "is what this sample can and cannot establish."
+        )
     differences = (daily["ic"] - daily["drift_ic"]).dropna()
     higher = int(differences.gt(0).sum())
     paired_count = len(differences)
@@ -458,7 +476,9 @@ def _sweep_markdown(
         "",
         "## Verdict",
         "",
-        f"- {_sweep_ordering_reading(count, positive, sign_p, mean)}",
+        f"- {ordering}",
+        f"- Materiality: mean IC {_format(mean_ic, signed=True)} against a {config.min_ic:.2f} threshold; "
+        f"{material} of {count} dates exceed it.",
         f"- Level: the median daily level bias was {_format(daily['bias'].median(), ' pp', 1, signed=True)}.",
         f"- Against baselines: across dates, a mean {_format(daily['flat_share'].mean(), '%', 1)} of symbols "
         f"beat the flat baseline and {_format(daily['constant_share'].mean(), '%', 1)} beat a constant drift "
@@ -538,7 +558,7 @@ def run_batch(config: BatchConfig, catalog: Catalog, expected: dict | None = Non
     started = perf_counter()
     forecast_settings = {
         key: value for key, value in run.config.items()
-        if key not in {"universe", "as_of", "as_of_list", "trailing", "signal"}
+        if key not in {"universe", "as_of", "as_of_list", "trailing", "signal", "min_ic"}
     }
     bars_by_symbol = {symbol: bars for symbol, bars in data.groupby("symbol", sort=False)}
     files = {}

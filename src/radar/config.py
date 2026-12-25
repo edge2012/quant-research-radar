@@ -110,6 +110,7 @@ class BatchConfig(Settings):
     lookback: int = Field(default=128, ge=2)
     trailing: int = Field(default=20, ge=2)
     signal: Literal["endpoint", "mean"] = "endpoint"
+    min_ic: float = Field(default=0.02, ge=0)
     history: int = Field(default=60, ge=0)
     sample_count: int = Field(default=50, ge=1)
     device: str = "auto"
