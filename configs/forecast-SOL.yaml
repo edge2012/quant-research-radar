@@ -1,0 +1,12 @@
+# Sealed live forecast: signal date is the last completed daily close in data/raw/crypto.parquet.
+# The run records the predicted path with no actuals; verify it once ten more daily closes exist.
+model: kronos
+version: small
+symbol: SOL-USDT
+as_of: 2026-12-24
+lookback: 90
+horizon: 10
+history: 60
+sample_count: 50
+device: auto
+dataset_path: data/raw/crypto.parquet
