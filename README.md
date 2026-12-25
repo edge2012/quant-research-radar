@@ -46,6 +46,7 @@ An internal process screens candidates. Models must meet the inclusion criteria 
 
 ## Repository layout
 
+- `docs/` includes the [model intake procedure](docs/MODEL-INTAKE.md) and the [Kronos scope summary](docs/KRONOS-SCOPE.md).
 - `registry/` holds admission records and evidence for each weights version.
 - `models/` documents the shared input and output contract for model adapters.
 - `eval/` covers windows, order execution, costs, and metrics.

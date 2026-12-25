@@ -49,6 +49,7 @@
 
 ## 目录
 
+- `docs/` — [模型引入流程](docs/MODEL-INTAKE.zh-CN.md)和 [Kronos 范围摘要](docs/KRONOS-SCOPE.zh-CN.md)
 - `registry/` — 每个权重版本的准入记录与证据
 - `models/` — 模型 adapter（统一输入输出契约）
 - `eval/` — 切窗、撮合、成本、指标
