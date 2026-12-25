@@ -1,7 +1,9 @@
-"""Score forecasts for a named market universe against a flat baseline."""
+"""Score forecasts across a named market universe and compare price paths."""
 
+from math import atanh, erf, sqrt
 from time import perf_counter
 
+import numpy as np
 import pandas as pd
 from pydantic import BaseModel, Field
 
@@ -22,7 +24,7 @@ from radar.forecast_chart import render_svg
 
 CSV_COLUMNS = [
     "symbol", "name", "type", "mae", "flat_mae", "delta_mae_pct", "direction_hit_rate",
-    "endpoint_model_pct", "endpoint_actual_pct", "endpoint_error_pp", "verdict",
+    "endpoint_model_pct", "endpoint_actual_pct", "endpoint_error_pp", "verdict", "beats_constant",
 ]
 
 
@@ -67,8 +69,46 @@ def _score(member: UniverseSymbol, forecast: SymbolForecast) -> dict:
     }
 
 
-def _format(value: float, suffix: str = "", digits: int = 2) -> str:
-    return "—" if pd.isna(value) else f"{value:,.{digits}f}{suffix}"
+def _compare_constant(scores: pd.DataFrame, actual_paths: list[np.ndarray], horizon: int) -> None:
+    median_return = scores["endpoint_model_pct"].median() / 100
+    drift = (1 + median_return) ** (np.arange(1, horizon + 1) / horizon)
+    anchors = scores["reference_close"].astype(float)
+    constant_mae = pd.Series(
+        [path_metrics(anchor, anchor * drift, actual).mae for anchor, actual in zip(anchors, actual_paths)],
+        index=scores.index,
+        dtype=float,
+    )
+    difference = scores["mae"] - constant_mae
+    # Reconstructing the median drift can shift identical paths by a few floating-point units.
+    price_scale = anchors * max(1.0, 1 + median_return)
+    difference = difference.mask(difference.abs() <= 4 * np.spacing(price_scale), 0)
+    scores["beats_constant"] = difference.lt(0).map({True: "true", False: "false"}).where(difference.notna())
+    scores["delta_mae_vs_constant_pct"] = 100 * difference / constant_mae.where(constant_mae.ne(0))
+
+
+def _rank_ic(scores: pd.DataFrame) -> tuple[float, int, float]:
+    endpoints = scores[["endpoint_model_pct", "endpoint_actual_pct"]].dropna()
+    count = len(endpoints)
+    unavailable = float("nan")
+    if endpoints.nunique().lt(2).any():
+        return unavailable, count, unavailable
+
+    ranks = endpoints.rank()
+    ic = float(ranks["endpoint_model_pct"].corr(ranks["endpoint_actual_pct"], method="pearson"))
+    ic = max(-1.0, min(ic, 1.0))
+    if count < 4:
+        return ic, count, unavailable
+    if abs(ic) == 1:
+        return ic, count, 0.0
+    z = atanh(ic) * sqrt(count - 3)
+    return ic, count, 1 - erf(abs(z) / sqrt(2))
+
+
+def _format(value: float, suffix: str = "", digits: int = 2, *, signed: bool = False) -> str:
+    if pd.isna(value):
+        return "—"
+    number = f"{value:+.{digits}f}" if signed else f"{value:,.{digits}f}"
+    return number + suffix
 
 
 def _wins(scores: pd.DataFrame) -> int:
@@ -89,23 +129,34 @@ def _aggregate(group: str, scores: pd.DataFrame) -> str:
     return f"| {_table_label(group)} | {count} | {win_count} | {delta} | {direction} | {error} |"
 
 
-def _verdict(model: str, scores: pd.DataFrame) -> str:
-    count = len(scores)
-    if not count:
-        return f"{model} could not be compared with the flat baseline because no symbols were scored."
-    wins = _wins(scores)
-    delta = scores["delta_mae_pct"].median()
-    median = f"median MAE {delta:.1f}%" if pd.notna(delta) else "median MAE change unavailable"
-    if wins / count >= 0.70:
-        return f"{model} beats the flat baseline on {wins}/{count} symbols ({median})."
-    if wins / count >= 0.40:
-        return f"{model} is mixed against the flat baseline: {wins}/{count} symbols ({median})."
-    return f"{model} does not beat the flat baseline: {wins}/{count} symbols ({median})."
+def _ordering_reading(ic: float, count: int, p: float) -> str:
+    if count < 4:
+        return "too few scored symbols to rank."
+    if pd.isna(ic) or ic == 0:
+        return "no usable ordering."
+    if p < 0.05:
+        if ic > 0:
+            return "the ordering is positive and unlikely at this sample size."
+        return "the ordering is inverted."
+    direction = "positive" if ic > 0 else "negative"
+    return f"{direction} but indistinguishable from noise at this sample size."
 
 
 def _markdown(
     config: BatchConfig, universe: Universe, model: str, scores: pd.DataFrame, skipped: dict[str, str],
 ) -> str:
+    ic, rank_count, p = _rank_ic(scores)
+    predicted = scores["endpoint_model_pct"].median()
+    actual = scores["endpoint_actual_pct"].median()
+    bias = predicted - actual
+    constant_wins = int(scores["beats_constant"].eq("true").sum())
+    constant_delta = scores["delta_mae_vs_constant_pct"].median()
+    ic_text = _format(ic, signed=True)
+    p_text = _format(p)
+    predicted_text = _format(predicted, "%", 1, signed=True)
+    actual_text = _format(actual, "%", 1, signed=True)
+    bias_text = _format(bias, " pp", 1, signed=True)
+    count = len(scores)
     lines = [
         f"# Batch forecast · {universe.market} · {len(universe.symbols)} symbols",
         "",
@@ -128,6 +179,13 @@ def _markdown(
     groups = dict.fromkeys(member.type for member in universe.symbols)
     lines.extend([
         "",
+        "## Cross-section",
+        "",
+        "| Rank IC | p | Median predicted | Median actual | Level bias | Beats constant | Median ΔMAE vs constant |",
+        "|---:|---:|---:|---:|---:|---:|---:|",
+        f"| {ic_text} | {p_text} | {predicted_text} | {actual_text} | {bias_text} | {constant_wins} | "
+        f"{_format(constant_delta, '%', 1)} |",
+        "",
         "## Aggregates",
         "",
         r"| Group | n | Beats flat | Median ΔMAE | Median direction hit | Median \|endpoint error\| |",
@@ -137,8 +195,13 @@ def _markdown(
         "",
         "## Verdict",
         "",
-        _verdict(model, scores),
-        f"This is one signal date across {len(scores)} symbols, not statistical evidence. Repeat across several "
+        f"- Cross-section: rank IC {ic_text} (n={rank_count}, p={p_text}) — {_ordering_reading(ic, rank_count, p)}",
+        f"- Level: the model predicted a median {predicted_text} move while the realised median was "
+        f"{actual_text} (bias {bias_text}).",
+        f"- Against baselines: {_wins(scores)}/{count} symbols beat the flat baseline; "
+        f"{constant_wins}/{count} beat a constant drift at the same median.",
+        "",
+        f"This is one signal date across {count} symbols, not statistical evidence. Repeat across several "
         "dates before citing it. MAE is compared with a flat baseline that predicts the reference close "
         "for every step; direction hit rate compares daily moves and skips flat predictions.",
         "",
@@ -148,6 +211,8 @@ def _markdown(
         "- MAE averages absolute errors in price units over steps with an observed close. "
         "ΔMAE is the model MAE minus flat MAE, divided by flat MAE and expressed as a percent. "
         "It is unavailable when flat MAE is zero.",
+        "- ΔMAE vs constant uses the constant-drift MAE in place of the flat MAE. "
+        "It is unavailable when the constant-drift MAE is zero.",
         "- Direction hit rate uses steps with both daily moves available. The first move starts at the reference close.",
         "- Endpoint returns are cumulative from the reference close through the final forecast step. "
         "Endpoint error is model return minus actual return in percentage points. Missing final closes leave "
@@ -207,6 +272,7 @@ def run_batch(config: BatchConfig, catalog: Catalog, expected: dict | None = Non
     files = {}
     skipped = {}
     rows = []
+    actual_paths = []
     for member in universe.symbols:
         symbol = member.symbol
         bars = data.loc[data["symbol"] == symbol]
@@ -226,11 +292,13 @@ def run_batch(config: BatchConfig, catalog: Catalog, expected: dict | None = Non
             skipped[symbol] = str(exc) + "."
             continue
         rows.append(_score(member, forecast))
+        actual_paths.append(forecast.future["Actual"].to_numpy())
         files[f"charts/{symbol}.svg"] = render_svg(
             symbol, as_of, forecast.chart_history, forecast.future,
             subtitle=f"{model} · {config.sample_count} samples",
         )
     scores = pd.DataFrame(rows, columns=[*CSV_COLUMNS, "reference_close"])
+    _compare_constant(scores, actual_paths, config.horizon)
     files["batch.csv"] = scores.to_csv(index=False, columns=CSV_COLUMNS)
     files["batch.md"] = _markdown(config, universe, model, scores, skipped)
     run.mark("comparison", started)
