@@ -28,3 +28,6 @@ fetch.log
 
 # 本地渲染产物
 *.png
+
+# uv resolves this per machine; each run already records its environment
+uv.lock
