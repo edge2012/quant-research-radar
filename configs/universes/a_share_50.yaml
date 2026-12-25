@@ -1,0 +1,57 @@
+# 50 A-shares, every second symbol (sorted) from data/raw/csi300.parquet.
+# Monthly grid: 40 signal dates spaced 21 trading days apart, so 10-day label windows never overlap.
+# No sector field exists in the snapshot, so every entry uses one type.
+market: a
+start: 2023-01-01
+end: 2026-12-31
+symbols:
+  - {symbol: 000001.SZ, name: 000001.SZ, type: csi300}
+  - {symbol: 000100.SZ, name: 000100.SZ, type: csi300}
+  - {symbol: 000166.SZ, name: 000166.SZ, type: csi300}
+  - {symbol: 000333.SZ, name: 000333.SZ, type: csi300}
+  - {symbol: 000408.SZ, name: 000408.SZ, type: csi300}
+  - {symbol: 000538.SZ, name: 000538.SZ, type: csi300}
+  - {symbol: 000617.SZ, name: 000617.SZ, type: csi300}
+  - {symbol: 000630.SZ, name: 000630.SZ, type: csi300}
+  - {symbol: 000657.SZ, name: 000657.SZ, type: csi300}
+  - {symbol: 000725.SZ, name: 000725.SZ, type: csi300}
+  - {symbol: 000776.SZ, name: 000776.SZ, type: csi300}
+  - {symbol: 000807.SZ, name: 000807.SZ, type: csi300}
+  - {symbol: 000895.SZ, name: 000895.SZ, type: csi300}
+  - {symbol: 000958.SZ, name: 000958.SZ, type: csi300}
+  - {symbol: 000975.SZ, name: 000975.SZ, type: csi300}
+  - {symbol: 000988.SZ, name: 000988.SZ, type: csi300}
+  - {symbol: 001280.SZ, name: 001280.SZ, type: csi300}
+  - {symbol: 001399.SZ, name: 001399.SZ, type: csi300}
+  - {symbol: 001979.SZ, name: 001979.SZ, type: csi300}
+  - {symbol: 002008.SZ, name: 002008.SZ, type: csi300}
+  - {symbol: 002028.SZ, name: 002028.SZ, type: csi300}
+  - {symbol: 002050.SZ, name: 002050.SZ, type: csi300}
+  - {symbol: 002080.SZ, name: 002080.SZ, type: csi300}
+  - {symbol: 002142.SZ, name: 002142.SZ, type: csi300}
+  - {symbol: 002179.SZ, name: 002179.SZ, type: csi300}
+  - {symbol: 002230.SZ, name: 002230.SZ, type: csi300}
+  - {symbol: 002241.SZ, name: 002241.SZ, type: csi300}
+  - {symbol: 002294.SZ, name: 002294.SZ, type: csi300}
+  - {symbol: 002311.SZ, name: 002311.SZ, type: csi300}
+  - {symbol: 002353.SZ, name: 002353.SZ, type: csi300}
+  - {symbol: 002379.SZ, name: 002379.SZ, type: csi300}
+  - {symbol: 002415.SZ, name: 002415.SZ, type: csi300}
+  - {symbol: 002460.SZ, name: 002460.SZ, type: csi300}
+  - {symbol: 002466.SZ, name: 002466.SZ, type: csi300}
+  - {symbol: 002493.SZ, name: 002493.SZ, type: csi300}
+  - {symbol: 002558.SZ, name: 002558.SZ, type: csi300}
+  - {symbol: 002600.SZ, name: 002600.SZ, type: csi300}
+  - {symbol: 002625.SZ, name: 002625.SZ, type: csi300}
+  - {symbol: 002709.SZ, name: 002709.SZ, type: csi300}
+  - {symbol: 002736.SZ, name: 002736.SZ, type: csi300}
+  - {symbol: 002916.SZ, name: 002916.SZ, type: csi300}
+  - {symbol: 002938.SZ, name: 002938.SZ, type: csi300}
+  - {symbol: 300014.SZ, name: 300014.SZ, type: csi300}
+  - {symbol: 300033.SZ, name: 300033.SZ, type: csi300}
+  - {symbol: 300124.SZ, name: 300124.SZ, type: csi300}
+  - {symbol: 300308.SZ, name: 300308.SZ, type: csi300}
+  - {symbol: 300394.SZ, name: 300394.SZ, type: csi300}
+  - {symbol: 300418.SZ, name: 300418.SZ, type: csi300}
+  - {symbol: 300442.SZ, name: 300442.SZ, type: csi300}
+  - {symbol: 300476.SZ, name: 300476.SZ, type: csi300}
