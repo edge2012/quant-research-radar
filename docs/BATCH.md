@@ -1,0 +1,20 @@
+# Compare forecasts across a market universe
+
+[English](BATCH.md) | [简体中文](BATCH.zh-CN.md)
+
+Run from the project root with the local Parquet snapshots and Kronos weights in place. Each preset uses September 1, 2026 as the signal date, a 10-step horizon, and 50 samples.
+
+```sh
+uv run radar batch --config configs/batch-a-share.yaml
+uv run radar batch --config configs/batch-hk.yaml
+uv run radar batch --config configs/batch-us.yaml
+uv run radar batch --config configs/batch-crypto.yaml
+```
+
+Copy a preset to change the signal date or model settings. The `universe` path selects the market and the ordered list of symbols in `configs/universes/`. Each entry supplies its symbol, display name, and type. Types define the groups in the aggregate table. The universe and dataset paths are relative to the project root. Set `model: mock` to try a run without Torch.
+
+The command prints a run ID. Open `results/<run_id>/batch.md` for the per-symbol table, aggregates, verdict, and skip reasons. `batch.csv` contains the scored rows, and `charts/` contains an SVG for each scored symbol. Use `bash results/<run_id>/reproduce.sh` to verify the recorded inputs and rerun the batch.
+
+A symbol needs `lookback` valid OHLC bars through the signal date, at least two observed closes after it, and an observed close within the forecast horizon. The same [single-symbol forecast](FORECAST.md) aligns steps to each symbol’s snapshot dates. MAE uses available closes. A negative ΔMAE means the model had lower MAE than the flat baseline. ΔMAE is unavailable when the flat MAE is zero. The endpoint uses the final forecast step, so its actual return and error are unavailable if that close is missing.
+
+The overall verdict uses the fraction of scored symbols with lower MAE than the flat baseline. Ties count in the denominator. A single signal date describes one cross-section of model performance. Repeat across several dates before citing the result.

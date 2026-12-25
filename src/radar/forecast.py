@@ -3,19 +3,36 @@
 import hashlib
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from time import perf_counter
 
 import numpy as np
 import pandas as pd
 
+from radar.adapters.base import BaseAdapter
 from radar.adapters.kronos import SNAPSHOT_FILES, local_snapshots
 from radar.artifacts import Run, fingerprint, frame_hash
-from radar.catalog import Catalog
-from radar.config import ForecastConfig
+from radar.catalog import Catalog, ModelEntry
+from radar.config import BatchConfig, ForecastConfig
 from radar.data import OHLC, read_data
 from radar.forecast_chart import render_svg
 
 FORECAST_SEED = 42
+
+
+@dataclass(frozen=True)
+class SymbolForecast:
+    """Reference prices, chart history, and aligned future paths for one symbol."""
+
+    symbol: str
+    reference_date: pd.Timestamp
+    reference_close: float
+    chart_history: pd.Series
+    future: pd.DataFrame
+
+
+class InsufficientHistory(ValueError):
+    """The symbol has too few valid bars to fill the model context."""
 
 
 @dataclass(frozen=True)
@@ -119,6 +136,60 @@ def _markdown(
     return "\n".join(lines) + "\n"
 
 
+def warn_single_sample(config: BatchConfig | ForecastConfig) -> None:
+    """Warn when a real model will return a single sampled path."""
+    if config.model != "mock" and config.sample_count == 1:
+        print(
+            "Warning: sample_count=1 returns one random draw from the model distribution, not its "
+            "expected path. The preset forecast configs use sample_count=50.",
+            file=sys.stderr,
+        )
+
+
+def forecast_weights_hash(entry: ModelEntry, weights: Path | None) -> str:
+    """Fingerprint the local weights used by a forecast adapter."""
+    if entry.name == "kronos" and weights is not None:
+        snapshots = local_snapshots(weights, entry.version)
+        digests = [fingerprint(snapshot / filename) for snapshot in snapshots for filename in SNAPSHOT_FILES]
+        return hashlib.sha256("".join(digests).encode()).hexdigest()
+    return fingerprint(weights) if weights is not None else frame_hash(pd.DataFrame())
+
+
+def _context(config: ForecastConfig, history: pd.DataFrame) -> pd.DataFrame:
+    context = history.dropna(subset=OHLC).tail(config.lookback)
+    if len(context) < config.lookback:
+        raise InsufficientHistory(
+            f"{config.symbol} has fewer than lookback={config.lookback} valid bars through {config.as_of}"
+        )
+    return context
+
+
+def forecast_symbol(config: ForecastConfig, bars: pd.DataFrame, adapter: BaseAdapter) -> SymbolForecast:
+    """Forecast one symbol from sorted, timestamp-indexed bars using a loaded adapter."""
+    as_of = pd.Timestamp(config.as_of)
+    history = bars.loc[:as_of]
+    context = _context(config, history)
+    closes = history["close"].dropna()
+    reference_date = closes.index[-1]
+    reference_close = float(closes.iat[-1])
+    chart_history = history.loc[:reference_date, "close"].tail(config.history + 1)
+
+    predicted = adapter.predict(context).to_numpy()
+    if len(predicted) != config.horizon or not np.isfinite(predicted).all() or (predicted <= 0).any():
+        raise ValueError("The adapter must return horizon finite positive prices")
+
+    observed = bars.loc[bars.index > as_of, "close"].head(config.horizon)
+    last_day = observed.index[-1] if len(observed) else as_of
+    remaining_days = pd.bdate_range(last_day + pd.offsets.BDay(), periods=config.horizon - len(observed))
+    days = observed.index.append(remaining_days)
+    future = pd.DataFrame({
+        "Model forecast": predicted,
+        "Random walk (flat)": reference_close,
+        "Actual": observed.reindex(days),
+    }, index=days)
+    return SymbolForecast(config.symbol, reference_date, reference_close, chart_history, future)
+
+
 def run_forecast(config: ForecastConfig, catalog: Catalog, expected: dict | None = None) -> str:
     """Run one fixed-seed forecast and atomically publish its chart and comparisons."""
     version = "v1" if (config.model, config.version) == ("mock", "small") else config.version
@@ -126,33 +197,16 @@ def run_forecast(config: ForecastConfig, catalog: Catalog, expected: dict | None
     path = catalog.path(config.dataset_path)
     weights = catalog.path(entry.weights_path) if entry.weights_path else None
     run = Run(catalog, "forecast", config.model_dump(mode="json"))
-    if config.model != "mock" and config.sample_count == 1:
-        print(
-            "Warning: sample_count=1 returns one random draw from the model distribution, not its "
-            "expected path. The preset forecast configs use sample_count=50.",
-            file=sys.stderr,
-        )
+    warn_single_sample(config)
     run.config["dataset_path"] = catalog.recorded_path(path)
     run.config["version"] = entry.version
 
     started = perf_counter()
-    if entry.name == "kronos" and weights is not None:
-        snapshots = local_snapshots(weights, entry.version)
-        digests = [fingerprint(snapshot / filename) for snapshot in snapshots for filename in SNAPSHOT_FILES]
-        weights_hash = hashlib.sha256("".join(digests).encode()).hexdigest()
-    else:
-        weights_hash = fingerprint(weights) if weights is not None else frame_hash(pd.DataFrame())
-
+    weights_hash = forecast_weights_hash(entry, weights)
     bars = read_data(path, [config.symbol]).set_index("timestamp")
     as_of = pd.Timestamp(config.as_of)
-    history = bars.loc[:as_of]
-    context = history.dropna(subset=OHLC).tail(config.lookback)
-    if len(context) < config.lookback:
-        raise ValueError(f"{config.symbol} has fewer than lookback={config.lookback} valid bars through {config.as_of}")
-    closes = history["close"].dropna()
-    reference_date = closes.index[-1]
-    reference_close = float(closes.iat[-1])
-    chart_history = history.loc[:reference_date, "close"].tail(config.history + 1)
+    # Check data sufficiency before loading the model.
+    _context(config, bars.loc[:as_of])
     hashes = {"data_hash": fingerprint(path), "weights_hash": weights_hash}
     run.mark("data_and_weights", started)
     if expected is not None:
@@ -168,25 +222,16 @@ def run_forecast(config: ForecastConfig, catalog: Catalog, expected: dict | None
     run.mark("adapter_load", started)
 
     started = perf_counter()
-    predicted = adapter.predict(context).to_numpy()
-    if len(predicted) != config.horizon or not np.isfinite(predicted).all() or (predicted <= 0).any():
-        raise ValueError("The adapter must return horizon finite positive prices")
+    forecast = forecast_symbol(config, bars, adapter)
     run.mark("predict", started)
 
     started = perf_counter()
-    observed = bars.loc[bars.index > as_of, "close"].head(config.horizon)
-    last_day = observed.index[-1] if len(observed) else as_of
-    remaining_days = pd.bdate_range(last_day + pd.offsets.BDay(), periods=config.horizon - len(observed))
-    days = observed.index.append(remaining_days)
-    future = pd.DataFrame({
-        "Model forecast": predicted,
-        "Random walk (flat)": reference_close,
-        "Actual": observed.reindex(days),
-    }, index=days)
     files = {
-        "forecast.md": _markdown(config, f"{entry.name}@{entry.version}", reference_close, reference_date, future),
+        "forecast.md": _markdown(
+            config, f"{entry.name}@{entry.version}", forecast.reference_close, forecast.reference_date, forecast.future,
+        ),
         "forecast.svg": render_svg(
-            config.symbol, as_of, chart_history, future,
+            forecast.symbol, as_of, forecast.chart_history, forecast.future,
             subtitle=f"{entry.name}@{entry.version} · {config.sample_count} "
             f"sample{'s' if config.sample_count != 1 else ''}",
         ),

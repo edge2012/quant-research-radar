@@ -1,0 +1,9 @@
+# Crypto basket: 24/7 trading, so sessions and holidays do not apply.
+market: crypto
+start: 2023-01-01
+end: 2026-12-31
+symbols:
+  - {symbol: BTC-USDT, name: Bitcoin,  type: large_cap}
+  - {symbol: ETH-USDT, name: Ethereum, type: large_cap}
+  - {symbol: SOL-USDT, name: Solana,   type: alt}
+  - {symbol: BNB-USDT, name: BNB,      type: alt}

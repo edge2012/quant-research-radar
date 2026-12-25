@@ -1,11 +1,13 @@
 """Start the HTTP service or run experiments from the command line."""
 
+import json
 from pathlib import Path
 
 import typer
 
+from radar.batch import run_batch
 from radar.catalog import Catalog, ModelNotFound, ModelUnavailable
-from radar.config import ExperimentConfig, FineTuneRequest, ForecastConfig, read_config
+from radar.config import BatchConfig, ExperimentConfig, FineTuneRequest, ForecastConfig, read_config
 from radar.eval.runner import reproduce, run_evaluation, run_finetune, run_prediction
 from radar.forecast import run_forecast
 
@@ -45,6 +47,13 @@ def forecast(config: Path = typer.Option(..., exists=True, dir_okay=False)):
 
 
 @app.command()
+def batch(config: Path = typer.Option(..., exists=True, dir_okay=False)) -> None:
+    """Score a named universe and write one table with aggregate verdicts."""
+    settings = _execute(lambda: BatchConfig.model_validate(read_config(config)))
+    typer.echo(_execute(run_batch, settings, Catalog()))
+
+
+@app.command()
 def finetune(config: Path = typer.Option(..., exists=True, dir_okay=False)):
     """Load a YAML configuration, fine-tune the model, and return the run ID."""
     settings = _execute(lambda: FineTuneRequest.model_validate(read_config(config)))
@@ -61,7 +70,14 @@ def evaluate(config: Path = typer.Option(..., exists=True, dir_okay=False)):
 @app.command(name="reproduce")
 def replay(manifest: Path = typer.Argument(..., exists=True, dir_okay=False)):
     """Rerun the experiment described by run.json."""
-    typer.echo(_execute(reproduce, manifest, Catalog()))
+    def replay_run() -> str:
+        catalog = Catalog()
+        record = json.loads(manifest.read_text(encoding="utf-8"))
+        if record["operation"] == "batch":
+            return run_batch(BatchConfig.model_validate(record["config"]), catalog, record)
+        return reproduce(manifest, catalog)
+
+    typer.echo(_execute(replay_run))
 
 
 @app.command()

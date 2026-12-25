@@ -1,0 +1,10 @@
+# Hong Kong basket: platform, telecom, internet, hardware.
+market: hk
+start: 2023-01-01
+end: 2026-12-31
+symbols:
+  - {symbol: 00700.HK, name: Tencent,        type: internet}
+  - {symbol: 09988.HK, name: Alibaba,        type: internet}
+  - {symbol: 00941.HK, name: China Mobile,   type: telecom}
+  - {symbol: 03690.HK, name: Meituan,        type: internet}
+  - {symbol: 01810.HK, name: Xiaomi,         type: hardware}

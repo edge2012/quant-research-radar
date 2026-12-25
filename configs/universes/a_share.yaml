@@ -1,0 +1,21 @@
+# A-share basket: one price move per board and sector, not a single stock.
+# `type` groups the batch report; add or drop entries without touching code.
+market: a
+start: 2023-01-01
+end: 2026-12-31
+symbols:
+  - {symbol: 600519.SH, name: Kweichow Moutai,    type: blue_chip}
+  - {symbol: 601318.SH, name: Ping An Insurance,  type: blue_chip}
+  - {symbol: 600036.SH, name: China Merchants Bank, type: blue_chip}
+  - {symbol: 000858.SZ, name: Wuliangye,          type: blue_chip}
+  - {symbol: 000333.SZ, name: Midea Group,        type: blue_chip}
+  - {symbol: 688981.SH, name: SMIC,               type: tech}
+  - {symbol: 002475.SZ, name: Luxshare Precision, type: tech}
+  - {symbol: 603501.SH, name: Will Semiconductor, type: tech}
+  - {symbol: 688041.SH, name: Hygon,              type: tech}
+  - {symbol: 688111.SH, name: Kingsoft Office,    type: tech}
+  - {symbol: 600276.SH, name: Hengrui Pharma,     type: pharma}
+  - {symbol: 300760.SZ, name: Mindray,            type: pharma}
+  - {symbol: 603259.SH, name: WuXi AppTec,        type: pharma}
+  - {symbol: 600436.SH, name: Pien Tze Huang,     type: pharma}
+  - {symbol: 000538.SZ, name: Yunnan Baiyao,      type: pharma}

@@ -44,8 +44,9 @@ def read_data(
     seed: int = 42,
     *,
     trading: bool = False,
+    allow_missing_symbols: bool = False,
 ) -> pd.DataFrame:
-    """Read local Parquet and validate daily bar keys, prices, and fields required for backtesting."""
+    """Read and validate local daily bars, optionally allowing requested symbols to be absent."""
     if path is None:
         if not symbols:
             raise ValueError("Specify symbols for synthetic market data")
@@ -70,10 +71,10 @@ def read_data(
     if symbols is not None:
         data = data.loc[data["symbol"].isin(symbols)].copy()
         missing_symbols = set(symbols) - set(data["symbol"])
-        if missing_symbols:
+        if missing_symbols and not allow_missing_symbols:
             raise ValueError(f"Missing symbols in market data: {', '.join(sorted(missing_symbols))}")
     data["timestamp"] = pd.to_datetime(data["timestamp"], errors="raise")
-    if data.empty or data["timestamp"].isna().any():
+    if (data.empty and not allow_missing_symbols) or data["timestamp"].isna().any():
         raise ValueError("Market data must be nonempty and timestamp must be present")
     if data["timestamp"].dt.tz is not None:
         data["timestamp"] = data["timestamp"].dt.tz_localize(None)

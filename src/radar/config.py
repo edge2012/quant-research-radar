@@ -98,6 +98,31 @@ class ForecastConfig(Settings):
     dataset_path: str = Field(default="data/raw/csi300.parquet", min_length=1)
 
 
+class BatchConfig(Settings):
+    """Forecast a named universe using a shared adapter and signal date."""
+
+    universe: str = Field(min_length=1)
+    model: str = Field(default="kronos", pattern=r"^[a-zA-Z0-9_-]+$")
+    version: str = Field(default="small", pattern=r"^[a-zA-Z0-9_.-]+$")
+    as_of: str
+    horizon: int = Field(default=10, ge=1)
+    lookback: int = Field(default=128, ge=2)
+    history: int = Field(default=60, ge=0)
+    sample_count: int = Field(default=50, ge=1)
+    device: str = "auto"
+    dataset_path: str = Field(min_length=1)
+
+    @field_validator("as_of", mode="before")
+    @classmethod
+    def _normalize_as_of(cls, value):
+        """Accept either a YAML date scalar or an ISO date string."""
+        if isinstance(value, date) and not isinstance(value, datetime):
+            return value.isoformat()
+        if isinstance(value, str):
+            return date.fromisoformat(value).isoformat()
+        return value
+
+
 class FineTuneSettings(Settings):
     """Training device, random seed, and volatility floor."""
 

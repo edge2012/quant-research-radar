@@ -1,0 +1,10 @@
+universe: configs/universes/crypto.yaml
+model: kronos
+version: small
+as_of: 2026-09-01
+horizon: 10
+lookback: 128
+history: 60
+sample_count: 50
+device: auto
+dataset_path: data/raw/crypto.parquet

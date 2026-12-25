@@ -116,7 +116,9 @@ class Run:
         """Publish text outputs alongside the shared run metadata and replay script."""
         def write_outputs(staged: Path) -> None:
             for name, content in files.items():
-                (staged / name).write_text(content, encoding="utf-8")
+                output = staged / name
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_text(content, encoding="utf-8")
 
         return self._publish(write_outputs, data_hash, weights_hash, extra)
 

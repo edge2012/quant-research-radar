@@ -1,0 +1,10 @@
+# US mega-cap basket: the most liquid names, so the comparison is about the model, not about gaps.
+market: us
+start: 2023-01-01
+end: 2026-12-31
+symbols:
+  - {symbol: AAPL,  name: Apple,       type: hardware}
+  - {symbol: MSFT,  name: Microsoft,   type: software}
+  - {symbol: NVDA,  name: Nvidia,      type: semis}
+  - {symbol: GOOGL, name: Alphabet,    type: internet}
+  - {symbol: META,  name: Meta,        type: internet}

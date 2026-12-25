@@ -1,0 +1,20 @@
+# 比较同一市场中多个标的的预测
+
+[English](BATCH.md) | [简体中文](BATCH.zh-CN.md)
+
+准备好本地 Parquet 快照和 Kronos 权重后，在项目根目录运行。每个预设的信号日均为 2026 年 9 月 1 日，预测 10 步，采样 50 条路径。
+
+```sh
+uv run radar batch --config configs/batch-a-share.yaml
+uv run radar batch --config configs/batch-hk.yaml
+uv run radar batch --config configs/batch-us.yaml
+uv run radar batch --config configs/batch-crypto.yaml
+```
+
+复制预设即可修改信号日或模型设置。`universe` 指向 `configs/universes/` 中的标的池文件，其中指定市场和标的顺序。每个条目包含标的代码、显示名称和类型，汇总表按类型分组。标的池和数据集的相对路径均以项目根目录为基准。若要在没有 Torch 的环境中试跑，请设置 `model: mock`。
+
+命令会打印运行 ID。打开 `results/<run_id>/batch.md` 查看逐标的结果、汇总、结论和跳过原因。`batch.csv` 只包含已评分的标的，`charts/` 为每个已评分标的保存一张 SVG。运行 `bash results/<run_id>/reproduce.sh` 可验证记录的输入并重新运行批量预测。
+
+每个标的需要截至信号日（含当天）的 `lookback` 根有效 OHLC 日线，信号日之后至少要有两个实际收盘价，且预测范围内至少要有一个实际收盘价。[单标的预测](FORECAST.zh-CN.md)使用同样的逻辑，按快照中各标的的日期对齐预测步。MAE 只使用有实际收盘价的预测步。ΔMAE 为负表示模型的 MAE 低于持平基准。基准 MAE 为零时，ΔMAE 无法计算。期末指标使用最后一个预测步，缺少该日收盘价时，实际期末收益率和期末误差无法计算。
+
+总体结论取决于已评分标的中 MAE 低于持平基准的比例，打平的标的也计入分母。单个信号日只反映模型在该日对应的一组预测中的表现。引用结果前，请使用多个信号日重复评估。
